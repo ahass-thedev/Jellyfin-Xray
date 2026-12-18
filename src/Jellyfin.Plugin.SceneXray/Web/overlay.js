@@ -1,9 +1,13 @@
 /*
- * X-Ray overlay for jellyfin-web.
+ * X-Ray overlay for jellyfin-web and Moonfin Web (the Moonbase plugin's Flutter app at /Moonfin/Web/).
  *
- * How it knows what is playing: jellyfin-web reports playback to /Sessions/Playing{,/Progress,/Stopped}
+ * How it knows what is playing: both clients report playback to /Sessions/Playing{,/Progress,/Stopped}
  * (through fetch or XHR depending on the code path). We read those request bodies for the item id and
  * position, and use the <video> element's clock between reports. Nothing in Jellyfin is modified.
+ *
+ * Moonfin has no window.ApiClient and draws its controls on a canvas, so there the overlay takes the
+ * token and user id from Moonfin's own requests to this server, and treats the controls as showing for
+ * a few seconds after the pointer moves (as Moonfin's own controls do).
  */
 (function () {
   'use strict';
@@ -45,9 +49,37 @@
   // ---------------------------------------------------------------- API
   function client() { return window.ApiClient; }
 
+  // What the page's own requests to this server carried (Moonfin, which has no ApiClient).
+  var seen = { token: null, userId: null };
+  var ORIGIN = (function () { try { return new URL(BASE, location.href).origin; } catch (e) { return location.origin; } })();
+
+  function ours(url) {
+    try { return new URL(String(url), location.href).origin === ORIGIN; } catch (e) { return false; }
+  }
+
+  function noteHeader(name, value) {
+    if (value == null) return;
+    var n = String(name).toLowerCase(), v = String(value), m;
+    if (n === 'x-emby-token' || n === 'x-mediabrowser-token') seen.token = v;
+    else if ((n === 'authorization' || n === 'x-emby-authorization') && (m = /Token="([^"]+)"/i.exec(v))) seen.token = m[1];
+  }
+
+  function noteHeaders(headers) {
+    if (!headers) return;
+    if (typeof headers.forEach === 'function' && !Array.isArray(headers)) headers.forEach(function (v, k) { noteHeader(k, v); });
+    else if (Array.isArray(headers)) headers.forEach(function (p) { noteHeader(p[0], p[1]); });
+    else Object.keys(headers).forEach(function (k) { noteHeader(k, headers[k]); });
+  }
+
+  function noteUrl(url) {
+    var m = /\/Users\/([0-9a-f]{32}|[0-9a-f-]{36})(?:[/?]|$)/i.exec(String(url));
+    if (m) seen.userId = norm(m[1]);
+  }
+
   function token() {
     var c = client();
     try { if (c && c.accessToken && c.accessToken()) return c.accessToken(); } catch (e) { /* ignore */ }
+    if (seen.token) return seen.token;
     try {
       var creds = JSON.parse(localStorage.getItem('jellyfin_credentials') || '{}');
       var s = (creds.Servers || [])[0];
@@ -57,7 +89,8 @@
 
   function userId() {
     var c = client();
-    try { return c && c.getCurrentUserId && c.getCurrentUserId(); } catch (e) { return null; }
+    try { if (c && c.getCurrentUserId && c.getCurrentUserId()) return c.getCurrentUserId(); } catch (e) { /* ignore */ }
+    return seen.userId;
   }
 
   /** Jellyfin serialises JSON in PascalCase; the overlay works in camelCase. */
@@ -102,29 +135,50 @@
   var origFetch = window.fetch;
   window.fetch = function (input, init) {
     try {
-      var url = typeof input === 'string' ? input : (input && input.url);
-      if (url && url.indexOf('Sessions/Playing') !== -1 && init && init.body) onReport(String(url), init.body);
-    } catch (e) { /* never break Jellyfin */ }
+      var url = typeof input === 'string' ? input : (input && (input.url || input.href));
+      if (url && ours(url)) {
+        noteUrl(url);
+        if (input && input.headers && typeof input !== 'string') noteHeaders(input.headers);
+        if (init && init.headers) noteHeaders(init.headers);
+        if (String(url).indexOf('Sessions/Playing') !== -1) {
+          if (init && init.body) onReport(String(url), init.body);
+          else if (input && typeof input.clone === 'function') input.clone().text().then(function (t) { onReport(String(url), t); }, function () {});
+        }
+      }
+    } catch (e) { /* never break the client */ }
     return origFetch.apply(this, arguments);
   };
 
   var xOpen = XMLHttpRequest.prototype.open;
   var xSend = XMLHttpRequest.prototype.send;
+  var xHeader = XMLHttpRequest.prototype.setRequestHeader;
   XMLHttpRequest.prototype.open = function (method, url) {
     this.__sxrUrl = url;
+    try { if (ours(url)) noteUrl(url); } catch (e) { /* ignore */ }
     return xOpen.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+    try { if (this.__sxrUrl && ours(this.__sxrUrl)) noteHeader(name, value); } catch (e) { /* ignore */ }
+    return xHeader.apply(this, arguments);
   };
   XMLHttpRequest.prototype.send = function (body) {
     try {
       if (this.__sxrUrl && String(this.__sxrUrl).indexOf('Sessions/Playing') !== -1) onReport(String(this.__sxrUrl), body);
-    } catch (e) { /* never break Jellyfin */ }
+    } catch (e) { /* never break the client */ }
     return xSend.apply(this, arguments);
   };
 
+  /** Report bodies come as a string from jellyfin-web; Moonfin (Dart) may send bytes or a Blob. */
   function onReport(url, body) {
     if (!/\/Sessions\/Playing(\/Progress|\/Stopped)?(\?|$)/i.test(url)) return;
-    var d = typeof body === 'string' ? JSON.parse(body) : body;
-    if (!d) return;
+    if (body && typeof Blob !== 'undefined' && body instanceof Blob) {
+      body.text().then(function (t) { onReport(url, t); }, function () {});
+      return;
+    }
+    if (body && (body instanceof ArrayBuffer || ArrayBuffer.isView(body))) body = new TextDecoder().decode(body);
+    var d;
+    try { d = typeof body === 'string' ? JSON.parse(body) : body; } catch (e) { return; }
+    if (!d || typeof d !== 'object') return;
     var id = d.ItemId || d.itemId;
     var ticks = d.PositionTicks != null ? d.PositionTicks : d.positionTicks;
     if (/Stopped/i.test(url)) { if (!id || norm(id) === state.itemId) reset(); return; }
@@ -147,8 +201,27 @@
   function video() {
     var all = document.querySelectorAll('video.htmlvideoplayer, .videoPlayerContainer video');
     for (var i = 0; i < all.length; i++) if (rendered(all[i]) || !all[i].paused) return all[i];
-    return all[0] || null;
+    if (all.length) return all[0];
+    // Moonfin: a plain <video> in a Flutter platform view. Trailer and preview videos can be on screen
+    // too, so take the playing one, then the biggest.
+    var best = null, bestScore = -1;
+    var vids = document.querySelectorAll('video');
+    for (var j = 0; j < vids.length; j++) {
+      var v = vids[j];
+      if (!v.currentSrc && !v.src) continue;
+      var r = v.getBoundingClientRect();
+      var score = r.width * r.height + (v.paused ? 0 : 1e9);
+      if (score > bestScore) { best = v; bestScore = score; }
+    }
+    return best;
   }
+
+  // Moonfin draws its controls on a canvas, so they can't be seen from here: they show for a few
+  // seconds after the pointer moves or the screen is touched, and so does the peek.
+  var lastPointer = 0;
+  ['pointermove', 'pointerdown', 'touchstart'].forEach(function (t) {
+    window.addEventListener(t, function () { lastPointer = Date.now(); }, { capture: true, passive: true });
+  });
 
   function calibrate(pos) {
     var v = video();
@@ -177,6 +250,7 @@
 
   function osdVisible() {
     var all = document.querySelectorAll('.videoOsdBottom');
+    if (!all.length) return Date.now() - lastPointer < 3000; // not jellyfin-web's player
     for (var i = 0; i < all.length; i++) {
       var osd = all[i];
       if (rendered(osd) && !osd.classList.contains('videoOsdBottom-hidden')) return true;
@@ -221,8 +295,9 @@
       render();
     }).catch(function () { /* plugin unreachable: stay invisible */ });
 
-    if (state.isAdmin === null && userId()) {
-      api('Users/' + userId()).then(function (u) {
+    if (state.isAdmin === null && (userId() || token())) {
+      api(userId() ? 'Users/' + userId() : 'Users/Me').then(function (u) {
+        if (u && u.Id && !userId()) seen.userId = norm(u.Id);
         state.isAdmin = !!(u && u.Policy && u.Policy.IsAdministrator);
       }).catch(function () { state.isAdmin = false; });
     }
@@ -509,7 +584,7 @@
           if (!items.length) lib.replaceWith(h('p', { class: 'sxr-empty', text: 'Nothing else with ' + p.name + '.' }));
           items.forEach(function (x) {
             lib.appendChild(h('button', { class: 'sxr-poster', type: 'button', title: 'Open ' + x.Name + ' in a new tab',
-              onclick: function () { window.open('#/details?id=' + x.Id + (x.ServerId ? '&serverId=' + x.ServerId : ''), '_blank', 'noopener'); } },
+              onclick: function () { window.open(BASE + 'web/#/details?id=' + x.Id + (x.ServerId ? '&serverId=' + x.ServerId : ''), '_blank', 'noopener'); } },
               h('i', { style: 'background-image:url("' + img(x.Id, 300) + '")' }),
               h('span', { text: x.Name })));
           });
@@ -600,7 +675,8 @@
     render();
   }
 
-  document.addEventListener('keydown', function (e) {
+  // On window, capturing, so X reaches us before a client that handles keys itself (Moonfin's Flutter view).
+  window.addEventListener('keydown', function (e) {
     if (!state.itemId || !video()) return;
     var tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;

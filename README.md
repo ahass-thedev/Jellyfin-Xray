@@ -10,6 +10,8 @@ playing. Everything runs inside Jellyfin as one plugin. There is no sidecar cont
 2. Install **X-Ray** from the catalogue, then restart Jellyfin. That's all: the player overlay
    works out of the box. If you already use the File Transformation plugin (Jellyfin Enhanced
    and others need it), X-Ray shares it instead of using its bundled copy.
+   If X-Ray isn't in the catalogue, the server is older than 12.3: Jellyfin hides plugins built
+   for a newer version (Dashboard → General shows yours).
 
 It runs on Linux x64, Raspberry Pi 4/5 with a 64-bit OS (linux-arm64), Windows (x64 and ARM) and
 Apple Silicon Macs. 32-bit Raspberry Pi OS and Intel Macs can show existing data, but can't analyse.
@@ -106,6 +108,11 @@ The overlay is added to jellyfin-web without touching files on disk, through
 [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation). If that
 plugin is installed, X-Ray registers with it; if not, X-Ray uses a bundled copy of its middleware.
 
+The same overlay works in **Moonfin Web**, the browser app the Moonbase plugin serves at
+`/Moonfin/Web/` (since 1.6.5). Moonfin draws its controls itself, so there the "In scene" column
+shows for a few seconds after you move the mouse or touch the screen, and while paused; X works the
+same. Moonfin's TV, phone and desktop apps are native and have no X-Ray overlay.
+
 - **Controls visible:** a slim "In scene" column on the left.
 - **Click it, or press X:** the full panel, with In scene, Cast and Music tabs. It pauses playback
   and resumes it when closed.
@@ -160,6 +167,9 @@ service: `server/`).
   `xray1.`, given out by the service's operator, and it registers up to three servers.
 - **Both ways or not at all.** With sharing on, your server sends its results and receives other
   servers' results. With it off, it sends nothing and asks nothing.
+- **Your existing X-Ray goes too.** Titles analysed before you joined are sent after joining,
+  newest first, about 80 an hour (so a large library takes a day or two). The titles page shows
+  them as waiting to be sent.
 - **Give to get.** Credit is counted in minutes of runtime.
   - Registering gives 600 minutes.
   - Every minute you analyse earns two minutes of other servers' analysis. Half of that is held

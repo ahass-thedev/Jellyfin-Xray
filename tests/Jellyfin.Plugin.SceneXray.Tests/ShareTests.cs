@@ -212,3 +212,63 @@ public class InviteAndChallengeTests
         Assert.Equal([[0.0, 20.0]], canonical);
     }
 }
+
+/// <summary>Queueing titles analysed before sharing was on.</summary>
+public class BackfillTests
+{
+    private static readonly DateTime Start = new(2026, 11, 12, 3, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void QueuesLocalTitlesSpacedInOrder()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), c = Guid.NewGuid();
+        var plan = SharingService.BackfillPlan([(a, "sig-a"), (b, "sig-b"), (c, "sig-c")], new HashSet<(Guid, string)>(), new HashSet<Guid>(), Start, TimeSpan.FromSeconds(45));
+        Assert.Equal([a, b, c], plan.Select(p => p.Id));
+        Assert.Equal([Start, Start.AddSeconds(45), Start.AddSeconds(90)], plan.Select(p => p.Due));
+    }
+
+    [Fact]
+    public void SkipsReceivedQueuedSentAndMissing()
+    {
+        Guid received = Guid.NewGuid(), partial = Guid.NewGuid(), queued = Guid.NewGuid(), sent = Guid.NewGuid(), resent = Guid.NewGuid(), none = Guid.NewGuid(), keep = Guid.NewGuid();
+        var current = new (Guid, string?)[]
+        {
+            (received, "shared:abc:1:100:200"),
+            (partial, "sharedpart:abc:1:100:200"),
+            (queued, "sig-q"),
+            (sent, "sig-s"),
+            (resent, "sig-new"),
+            (none, null),
+            (keep, "sig-k"),
+            (keep, "sig-k"),
+        };
+        var contributed = new HashSet<(Guid, string)> { (sent, "sig-s"), (resent, "sig-old") };
+        var plan = SharingService.BackfillPlan(current, contributed, new HashSet<Guid> { queued }, Start, TimeSpan.FromSeconds(45));
+
+        // A title re-analysed since it was sent (new signature) goes again; the rest are skipped.
+        Assert.Equal([resent, keep], plan.Select(p => p.Id));
+        Assert.Equal(Start, plan[0].Due);
+    }
+
+    [Fact]
+    public void MarkerGoesWithTheOutbox()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "xray-backfill-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var state = new ShareState(root);
+            Assert.False(state.BackfillDone);
+            state.BackfillDone = true;
+            state.Enqueue(Guid.NewGuid(), Start);
+            Assert.True(state.BackfillDone);
+
+            state.ClearOutbox(); // sharing turned off, or left
+            Assert.False(state.BackfillDone);
+            Assert.Empty(state.Outbox());
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+}

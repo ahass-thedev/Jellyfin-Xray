@@ -75,6 +75,13 @@ public sealed class ShareOptions
 
     public int NonceTtlHours { get; set; } = 24;
 
+    /// <summary>
+    /// The port of the read-only stats page (<see cref="AdminPage"/>); 0 turns it off. Only requests that
+    /// arrive on this port see it: the public ingress routes to the API port alone, and the admin
+    /// ingress (LAN, behind Keycloak) to this one. Kestrel must listen on it too (ASPNETCORE_HTTP_PORTS).
+    /// </summary>
+    public int AdminPort { get; set; }
+
     /// <summary>Runs the job queue in this process. Tests turn it off and drain the queue themselves.</summary>
     public bool Worker { get; set; } = true;
 }

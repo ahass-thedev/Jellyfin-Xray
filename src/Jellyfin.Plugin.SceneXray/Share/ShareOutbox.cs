@@ -32,6 +32,19 @@ public sealed class ShareOutbox : BackgroundService
                 continue;
             }
 
+            // Titles analysed before sharing was on: queued once per membership.
+            if (!_sharing.State.BackfillDone)
+            {
+                try
+                {
+                    await Task.Run(_sharing.Backfill, stoppingToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _log.LogWarning(ex, "X-Ray sharing: queueing titles analysed before sharing failed");
+                }
+            }
+
             // Newer consensus for received titles, once a day.
             if (DateTime.UtcNow >= nextRefresh)
             {

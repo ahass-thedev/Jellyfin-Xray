@@ -138,7 +138,10 @@ public sealed class ShareState
         }
     }
 
-    /// <summary>Turning sharing off discards queued submissions (design §5).</summary>
+    /// <summary>
+    /// Turning sharing off discards queued submissions (design §5). The backfill then runs again
+    /// when sharing comes back on, since what it queued went with the outbox.
+    /// </summary>
     public void ClearOutbox()
     {
         lock (_lock)
@@ -146,6 +149,40 @@ public sealed class ShareState
             foreach (string f in Directory.EnumerateFiles(Path.Combine(Root, "outbox")))
             {
                 File.Delete(f);
+            }
+
+            File.Delete(BackfillPath);
+        }
+    }
+
+    private string BackfillPath => Path.Combine(Root, "backfill-done.txt");
+
+    /// <summary>
+    /// Whether the titles analysed before sharing was on have been queued (see
+    /// <see cref="SharingService.Backfill"/>). Cleared with the outbox.
+    /// </summary>
+    public bool BackfillDone
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return File.Exists(BackfillPath);
+            }
+        }
+
+        set
+        {
+            lock (_lock)
+            {
+                if (value)
+                {
+                    File.WriteAllText(BackfillPath, DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    File.Delete(BackfillPath);
+                }
             }
         }
     }

@@ -75,9 +75,10 @@ public sealed partial class MusicService
             Recursive = true,
             IsVirtualItem = false,
         };
-        if (cfg.MusicLibraryIds.Length > 0)
+        var scope = Services.LibraryScope.For(_library, cfg.MusicLibraryIds, nameof(PluginConfiguration.MusicLibraryIds), _log);
+        if (!scope.All)
         {
-            query.TopParentIds = cfg.MusicLibraryIds.Select(Guid.Parse).ToArray();
+            query.TopParentIds = scope.Ids;
         }
 
         var songs = _library.GetItemList(query).OfType<Audio>().Where(a => File.Exists(a.Path)).ToList();

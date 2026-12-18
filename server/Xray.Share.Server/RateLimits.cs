@@ -23,6 +23,7 @@ public static class RateLimits
             r.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             r.OnRejected = (ctx, _) =>
             {
+                AdminCounters.Limited(ctx.HttpContext.Request.Path);
                 if (ctx.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retry))
                 {
                     ctx.HttpContext.Response.Headers.RetryAfter = ((int)Math.Ceiling(retry.TotalSeconds)).ToString(CultureInfo.InvariantCulture);

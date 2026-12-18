@@ -181,7 +181,7 @@
                     input.setAttribute('is', 'emby-checkbox');
                     input.dataset.group = name;
                     input.value = f.ItemId;
-                    input.checked = selected.indexOf(f.ItemId) >= 0;
+                    input.checked = selected.some(function (id) { return String(id).replace(/-/g, '').toLowerCase() === String(f.ItemId).replace(/-/g, '').toLowerCase(); });
                     var span = document.createElement('span');
                     span.textContent = f.Name + (name === 'music' ? ' (music)' : '');
                     label.appendChild(input);
@@ -189,6 +189,14 @@
                     box.appendChild(label);
                 });
                 return box;
+            }
+
+            // Saved library ids with no library behind them. Save drops them, since it only keeps
+            // ticked boxes and boxes exist only for real libraries.
+            function staleLibraryIds(folders, ids) {
+                function norm(id) { return String(id || '').replace(/-/g, '').toLowerCase(); }
+                var known = folders.map(function (f) { return norm(f.ItemId); });
+                return ids.filter(function (id) { return norm(id) && known.indexOf(norm(id)) < 0; }).length;
             }
 
             var sharingJoined = false;
@@ -275,6 +283,15 @@
                     libs.textContent = '';
                     libs.appendChild(libraryBoxes(folders, config.LibraryIds || [], ['movies', 'tvshows', 'mixed', null], 'video'));
                     libs.appendChild(libraryBoxes(folders, config.MusicLibraryIds || [], ['music'], 'music'));
+                    var stale = staleLibraryIds(folders, (config.LibraryIds || []).concat(config.MusicLibraryIds || []));
+                    if (stale > 0) {
+                        var note = document.createElement('div');
+                        note.className = 'fieldDescription';
+                        note.style.color = '#e0a040';
+                        note.textContent = 'The saved settings name ' + stale + (stale === 1 ? ' library that no longer exists' : ' libraries that no longer exist') +
+                            ' (removed, or added again with a new id). X-Ray ignores ' + (stale === 1 ? 'it' : 'them') + '; press Save to clear ' + (stale === 1 ? 'it' : 'them') + '.';
+                        libs.appendChild(note);
+                    }
                     Dashboard.hideLoadingMsg();
                 });
                 refreshSharing();

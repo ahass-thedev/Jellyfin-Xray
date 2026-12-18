@@ -38,6 +38,7 @@ namespace Xray.Share.Server
             var app = builder.Build();
             app.UseRateLimiter();
             Endpoints.Map(app);
+            AdminPage.Map(app);
             return app;
         }
 

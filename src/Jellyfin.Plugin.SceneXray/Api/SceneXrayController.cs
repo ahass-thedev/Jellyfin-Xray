@@ -29,6 +29,7 @@ public class SceneXrayController : ControllerBase
 {
     private const string Admin = "RequiresElevation";
     private static readonly SemaphoreSlim TitlesGate = new(1, 1);
+
     private readonly AnalysisService _service;
     private readonly AnalysisQueue _queue;
     private readonly ILibraryManager _library;
@@ -342,25 +343,14 @@ public class SceneXrayController : ControllerBase
             return NotFound();
         }
 
-        string dir = Path.Combine(Plugin.Instance!.DataDirectory, "thumbs");
-        Directory.CreateDirectory(dir);
-        string file = Path.Combine(dir, $"{itemId:N}-{unknownId}-{t!.AnalyzedAt.Ticks}.jpg");
-        if (!System.IO.File.Exists(file))
+        // Analysis makes these as its last step; a title pulled from the sharing service, or analysed
+        // before 1.6.4, gets each one here the first time it is asked for.
+        string file = FaceCrops.PathFor(FaceCrops.Dir, itemId, unknownId, t!.AnalyzedAt);
+        var cfg = Plugin.Instance!.Configuration;
+        var o = new DecodeOptions(_encoder.EncoderPath, _encoder.ProbePath, 1, 200, cfg.HardwareDecode, cfg.VaapiDevice);
+        if (!await FaceCrops.EnsureAsync(o, item.Path, u, file, ct).ConfigureAwait(false))
         {
-            // Pad the box by 40% so hair and chin are visible, clamp to the frame.
-            float w = u.ThumbBox[2] - u.ThumbBox[0], h = u.ThumbBox[3] - u.ThumbBox[1];
-            float x = Math.Max(0, u.ThumbBox[0] - (0.4f * w)), y = Math.Max(0, u.ThumbBox[1] - (0.4f * h));
-            float cw = Math.Min(1 - x, w * 1.8f), ch = Math.Min(1 - y, h * 1.8f);
-            string F(float v) => v.ToString("0.####", CultureInfo.InvariantCulture);
-            var (code, _, _) = await FrameSource.RunAsync(
-                _encoder.EncoderPath,
-                ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", u.ThumbTime.ToString(CultureInfo.InvariantCulture), "-i", item.Path,
-                 "-frames:v", "1", "-vf", $"crop=iw*{F(cw)}:ih*{F(ch)}:iw*{F(x)}:ih*{F(y)},scale=200:-2", "-y", file],
-                ct).ConfigureAwait(false);
-            if (code != 0 || !System.IO.File.Exists(file))
-            {
-                return NotFound();
-            }
+            return NotFound();
         }
 
         return PhysicalFile(file, MediaTypeNames.Image.Jpeg);

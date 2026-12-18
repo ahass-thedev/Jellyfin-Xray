@@ -13,6 +13,38 @@ public sealed record DecodeOptions(string FfmpegPath, string FfprobePath, double
 /// <summary>Streams evenly sampled RGB frames out of a video through ffmpeg.</summary>
 public static class FrameSource
 {
+    /// <summary>
+    /// Writes one still from <paramref name="path"/> at <paramref name="seconds"/>, run through
+    /// <paramref name="filter"/> (software filters), to <paramref name="outFile"/>. Decodes on the GPU when
+    /// <paramref name="o"/> allows it, else on the CPU with one thread: ffmpeg's default threading keeps a
+    /// frame per core, about 450 MB for a 4K HEVC frame, and the admin page asks for many stills at once.
+    /// </summary>
+    /// <returns>Whether the file was written.</returns>
+    public static async Task<bool> GrabStillAsync(DecodeOptions o, string path, double seconds, string filter, string outFile, CancellationToken ct)
+    {
+        string at = seconds.ToString(CultureInfo.InvariantCulture);
+        var common = new[] { "-hide_banner", "-loglevel", "error", "-nostdin" };
+        if (o.Hardware && File.Exists(o.VaapiDevice))
+        {
+            var (hwCode, _, _) = await RunAsync(
+                o.FfmpegPath,
+                [.. common, "-hwaccel", "vaapi", "-hwaccel_device", o.VaapiDevice, "-hwaccel_output_format", "vaapi",
+                 "-ss", at, "-i", path, "-frames:v", "1",
+                 "-vf", $"scale_vaapi=format=nv12,hwdownload,format=nv12,{filter}", "-y", outFile],
+                ct).ConfigureAwait(false);
+            if (hwCode == 0 && File.Exists(outFile))
+            {
+                return true;
+            }
+        }
+
+        var (code, _, _) = await RunAsync(
+            o.FfmpegPath,
+            [.. common, "-threads", "1", "-ss", at, "-i", path, "-frames:v", "1", "-vf", filter, "-y", outFile],
+            ct).ConfigureAwait(false);
+        return code == 0 && File.Exists(outFile);
+    }
+
     /// <summary>Probes display size, accounting for anamorphic pixels.</summary>
     public static async Task<(int Width, int Height, double Sar)> ProbeAsync(DecodeOptions o, string path, CancellationToken ct)
     {

@@ -166,16 +166,18 @@ public sealed class AnalysisService : IDisposable
         return file;
     }
 
+    private LibraryScope VideoScope(PluginConfiguration cfg) => LibraryScope.For(_library, cfg.LibraryIds, nameof(PluginConfiguration.LibraryIds), _log);
+
     /// <summary>Whether the title is in one of the configured libraries (all of them when none are picked).</summary>
     public bool InScope(BaseItem item)
     {
-        var ids = Config.LibraryIds;
-        if (ids.Length == 0)
+        var scope = VideoScope(Config);
+        if (scope.All)
         {
             return true;
         }
 
-        var wanted = ids.Select(Guid.Parse).ToHashSet();
+        var wanted = scope.Ids.ToHashSet();
         return _library.GetCollectionFolders(item).Any(f => wanted.Contains(f.Id));
     }
 
@@ -193,9 +195,10 @@ public sealed class AnalysisService : IDisposable
             IsVirtualItem = false,
             OrderBy = [(ItemSortBy.DateCreated, SortOrder.Descending)], // newest first
         };
-        if (cfg.LibraryIds.Length > 0)
+        var scope = VideoScope(cfg);
+        if (!scope.All)
         {
-            query.TopParentIds = cfg.LibraryIds.Select(Guid.Parse).ToArray();
+            query.TopParentIds = scope.Ids;
         }
 
         return _library.GetItemList(query).Where(i => IsVideoWithPath(i) && Stamp(i).Exists).ToList();
@@ -250,6 +253,14 @@ public sealed class AnalysisService : IDisposable
             }
 
             Store.Save(timeline);
+            if (doFaces && timeline.Unknown.Count > 0)
+            {
+                // The models are done with; free them before decoding stills.
+                await ReleaseModelsAsync(held).ConfigureAwait(false);
+                held.Clear();
+                await MakeFaceCropsAsync(item, timeline, cfg, ct).ConfigureAwait(false);
+            }
+
             progress?.Report(100);
             _log.LogInformation(
                 "X-Ray: {Name} done: {People} people by face, {Voices} by voice, {Unknown} unknown, {Music} songs",
@@ -265,6 +276,27 @@ public sealed class AnalysisService : IDisposable
             await ReleaseModelsAsync(held).ConfigureAwait(false);
             _lastUse = DateTime.UtcNow;
             Interlocked.Decrement(ref _active);
+        }
+    }
+
+    /// <summary>
+    /// Cuts the "Not recognised" face crops now, one at a time, so opening that list never decodes anything.
+    /// A failure only means the API makes that crop when it is first asked for; the analysis still counts.
+    /// </summary>
+    private async Task MakeFaceCropsAsync(Video item, XrayTimeline timeline, PluginConfiguration cfg, CancellationToken ct)
+    {
+        try
+        {
+            var o = new DecodeOptions(_encoder.EncoderPath, _encoder.ProbePath, 1, 200, cfg.HardwareDecode, cfg.VaapiDevice);
+            var (made, failed) = await FaceCrops.PrepareAsync(o, FaceCrops.Dir, item.Path, timeline, ct).ConfigureAwait(false);
+            if (failed > 0)
+            {
+                _log.LogWarning("X-Ray: {Name}: {Failed} of {Count} face crops failed; they are made when first shown", item.Name, failed, made + failed);
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _log.LogWarning(e, "X-Ray: {Name}: face crops not made; they are made when first shown", item.Name);
         }
     }
 

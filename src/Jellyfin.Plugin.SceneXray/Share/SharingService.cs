@@ -27,16 +27,17 @@ public sealed class SharingService
     private readonly ILibraryManager _library;
     private readonly AnalysisService _analysis;
     private readonly FingerprintCache _fingerprints;
-    private readonly IHttpClientFactory _http;
+    // One handler for every request to the service: it pools connections, and its connect step
+    // falls back across addresses (IPv6 then IPv4) instead of waiting out the timeout on one.
+    private static readonly SocketsHttpHandler ShareHandler = ConnectFallback.Handler();
     private readonly ILogger<SharingService> _log;
     private DateTime _pausedUntil = DateTime.MinValue;
 
-    public SharingService(ILibraryManager library, AnalysisService analysis, FingerprintCache fingerprints, IHttpClientFactory http, ILogger<SharingService> log)
+    public SharingService(ILibraryManager library, AnalysisService analysis, FingerprintCache fingerprints, ILogger<SharingService> log)
     {
         _library = library;
         _analysis = analysis;
         _fingerprints = fingerprints;
-        _http = http;
         _log = log;
         State = new ShareState(Path.Combine(Plugin.Instance!.DataDirectory, "share"));
         ShareClient.UserAgent = "XRay-Jellyfin/" + PluginVersion;
@@ -54,10 +55,27 @@ public sealed class SharingService
 
     private ShareClient Client(Membership? m, Invite? invite = null)
     {
-        var http = _http.CreateClient("xray-share");
-        http.Timeout = TimeSpan.FromSeconds(60);
+        var http = new HttpClient(ShareHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(60) };
         invite ??= m is null ? null : new Invite(string.Empty, m.AccessClientId, m.AccessClientSecret);
         return new ShareClient(http, new Uri(Config.SharingServerUrl), invite, m?.Token);
+    }
+
+    /// <summary>Why a request got no answer, in words a server owner can act on.</summary>
+    public static string Unreachable(Exception ex)
+    {
+        // The connect step's own message (every address tried, and why each failed) beats
+        // HttpClient's generic wrapper.
+        for (var e = ex.InnerException; e is not null; e = e.InnerException)
+        {
+            if (e is IOException io && io.Message.StartsWith("Could not connect", StringComparison.Ordinal))
+            {
+                return io.Message;
+            }
+        }
+
+        return ex is TaskCanceledException { InnerException: TimeoutException }
+            ? "it did not answer within 60 seconds. Check this server's internet connection (including IPv6) and try again."
+            : ex.Message;
     }
 
     /// <summary>Turning the toggle off stops everything at once: queued submissions are discarded.</summary>
@@ -96,7 +114,7 @@ public sealed class SharingService
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            return "Could not reach the sharing service: " + ex.Message;
+            return "Could not reach the sharing service: " + Unreachable(ex);
         }
     }
 
@@ -122,7 +140,7 @@ public sealed class SharingService
         }
         catch (Exception ex) when (ex is ShareException or HttpRequestException or TaskCanceledException)
         {
-            return "Could not reach the sharing service, so nothing was deleted there. Try again later. (" + ex.Message + ")";
+            return "Could not reach the sharing service, so nothing was deleted there. Try again later. (" + (ex is ShareException ? ex.Message : Unreachable(ex)) + ")";
         }
 
         State.ClearMembership();
@@ -355,6 +373,74 @@ public sealed class SharingService
         t.VoiceSignature = AnalysisService.VoiceSignature(item);
         t.SceneSignature = AnalysisService.SceneSignature(item);
         _analysis.Store.Save(t);
+    }
+
+    /// <summary>
+    /// Gap between backfilled submissions: 80 an hour, so a whole library stays under the service's
+    /// limits (120 submissions an hour, 2,000 a day) and its fingerprinting doesn't load the server.
+    /// </summary>
+    public static readonly TimeSpan BackfillSpacing = TimeSpan.FromSeconds(45);
+
+    /// <summary>
+    /// Queues the titles analysed here before sharing was on. Only an analysis that finishes with
+    /// sharing on is offered, so without this a library analysed before joining would never be
+    /// shared. Every title with an up-to-date local timeline (not one received from the service)
+    /// that this membership hasn't contributed yet is queued, newest first, one every
+    /// <see cref="BackfillSpacing"/>. Runs once per membership, and again after sharing is turned
+    /// back on. Returns how many titles were queued.
+    /// </summary>
+    public int Backfill()
+    {
+        if (!Active)
+        {
+            return 0;
+        }
+
+        var contributed = State.ContributedSubmissions().Values.Select(c => (c.ItemId, c.Signature)).ToHashSet();
+        var queued = State.Outbox().Select(e => e.ItemId).ToHashSet();
+        var current = _analysis.Titles()
+            .Where(i => i is Video v && TitleOf(v) is not null && _analysis.IsCurrent(i))
+            .Select(i => (i.Id, _analysis.Store.Head(i.Id)?.Signature));
+        var plan = BackfillPlan(current, contributed, queued, DateTime.UtcNow, BackfillSpacing);
+        foreach (var (id, due) in plan)
+        {
+            State.Enqueue(id, due);
+        }
+
+        State.BackfillDone = true;
+        if (plan.Count > 0)
+        {
+            _log.LogInformation("X-Ray sharing: queued {Count} titles analysed before sharing was on, one every {Seconds} s (about {Hours:0} h)", plan.Count, BackfillSpacing.TotalSeconds, (BackfillSpacing * plan.Count).TotalHours);
+        }
+
+        return plan.Count;
+    }
+
+    /// <summary>
+    /// Which of <paramref name="current"/> (titles with an up-to-date local timeline, by its
+    /// signature) to queue, and when: not received ones, not ones already queued, and not ones this
+    /// membership already sent with the same signature.
+    /// </summary>
+    public static List<(Guid Id, DateTime Due)> BackfillPlan(
+        IEnumerable<(Guid Id, string? Signature)> current,
+        ISet<(Guid ItemId, string Signature)> contributed,
+        ISet<Guid> queued,
+        DateTime start,
+        TimeSpan spacing)
+    {
+        var plan = new List<(Guid Id, DateTime Due)>();
+        var seen = new HashSet<Guid>();
+        foreach (var (id, signature) in current)
+        {
+            if (signature is null || ShareMapping.IsShared(signature) || queued.Contains(id) || contributed.Contains((id, signature)) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            plan.Add((id, start + (spacing * plan.Count)));
+        }
+
+        return plan;
     }
 
     /// <summary>Queues a title's local result for submission (with retries, in the background).</summary>

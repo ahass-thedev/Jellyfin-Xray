@@ -242,6 +242,7 @@ public static class Endpoints
             }
             catch (RejectedException ex)
             {
+                AdminCounters.Rejected(ex.Message);
                 return Results.Json(new SubmissionResult(SubmissionResult.Rejected, null, null, false, 0, 0, ex.Message), statusCode: 422);
             }
             catch (CreditsUnavailableException ex)

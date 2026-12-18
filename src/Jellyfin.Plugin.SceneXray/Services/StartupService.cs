@@ -86,11 +86,14 @@ public sealed class StartupService : IHostedService
         AssemblyLoadContext.All.SelectMany(c => c.Assemblies)
             .Any(a => a.GetName().Name == "Jellyfin.Plugin.FileTransformation");
 
-    /// <summary>Called by File Transformation (or X-Ray's bundled copy) for index.html.</summary>
+    /// <summary>
+    /// Called by File Transformation (or X-Ray's bundled copy) for index.html. That is jellyfin-web's page, and
+    /// also any other index.html the server serves through it, such as Moonfin Web's at /Moonfin/Web/.
+    /// </summary>
     public static string InjectOverlay(PatchPayload payload)
     {
-        string tag = $"<script defer src=\"../SceneXray/overlay.js?v={typeof(StartupService).Assembly.GetName().Version}\"></script>";
         var html = payload.Contents ?? string.Empty;
+        string tag = $"<script defer src=\"{ServerRoot(html)}SceneXray/overlay.js?v={typeof(StartupService).Assembly.GetName().Version}\"></script>";
         if (html.Contains("SceneXray/overlay.js", StringComparison.Ordinal))
         {
             return html;
@@ -99,6 +102,19 @@ public sealed class StartupService : IHostedService
         // Only ever touch an HTML document; anything else passes through unchanged.
         int head = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
         return head < 0 ? html : html.Insert(head, tag);
+    }
+
+    /// <summary>
+    /// The path from the page to the server's root. jellyfin-web's page sits one folder down (/web/) with no
+    /// &lt;base&gt;, so "../" (which also keeps a Jellyfin base URL such as /jellyfin/ working). Moonfin Web's page
+    /// sets &lt;base href="[base url]/Moonfin/Web/"&gt;, which relative URLs resolve against, so the root is that
+    /// href without "Moonfin/Web/".
+    /// </summary>
+    internal static string ServerRoot(string html)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(
+            html, "<base\\s+href\\s*=\\s*[\"'](/(?:[^\"'?#]*/)?)Moonfin/Web/?[\"']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : "../";
     }
 
     private async Task RegisterOverlayAsync(CancellationToken ct)

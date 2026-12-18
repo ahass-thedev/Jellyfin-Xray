@@ -114,4 +114,16 @@ public class InjectionTests
         const string Chunk = "(self.webpackChunk=self.webpackChunk||[]).push([[1],{1:e=>{e.exports='<div></div>'}}]);";
         Assert.Equal(Chunk, Services.StartupService.InjectOverlay(new() { Contents = Chunk }));
     }
+
+    [Theory]
+    [InlineData("<html><head><title>Jellyfin</title></head></html>", "../")]
+    [InlineData("<html><head><base href=\"/Moonfin/Web/\"></head></html>", "/")]
+    [InlineData("<html><head>\n  <base href=\"/jellyfin/Moonfin/Web/\">\n</head></html>", "/jellyfin/")]
+    [InlineData("<html><head><base href='/other/app/'></head></html>", "../")]
+    public void Overlay_PathFollowsThePagesBase(string page, string root)
+    {
+        Assert.Equal(root, Services.StartupService.ServerRoot(page));
+        var html = Services.StartupService.InjectOverlay(new() { Contents = page });
+        Assert.Contains($"src=\"{root}SceneXray/overlay.js?v=", html, StringComparison.Ordinal);
+    }
 }
