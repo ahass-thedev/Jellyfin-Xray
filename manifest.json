@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/ahass-thedev/Jellyfin-Xray/main/images/logo.png",
     "versions": [
       {
+        "version": "1.6.5.1",
+        "changelog": "X-Ray 1.6.5.1: picked libraries find their titles again\n\nSee merge request achmadoo/Jellyfin-Xray!33",
+        "targetAbi": "12.3.0.0",
+        "sourceUrl": "https://github.com/ahass-thedev/Jellyfin-Xray/releases/download/v1.6.5.1/xray_1.6.5.1.zip",
+        "checksum": "30f407b485f8402adccbeb231f648b7c",
+        "timestamp": "2026-12-18T03:51:47Z"
+      },
+      {
         "version": "1.6.5.0",
         "changelog": "X-Ray 1.6.5.0: the player overlay works in Moonfin Web\n\nSee merge request achmadoo/Jellyfin-Xray!32",
         "targetAbi": "12.3.0.0",
