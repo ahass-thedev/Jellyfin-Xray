@@ -48,6 +48,23 @@ public class OnboardingTests
     }
 
     [Fact]
+    public void QueriesFilterOnTheLibrariesFolders()
+    {
+        // Items carry their physical folder as top parent, never the library: GitHub issue #1, where any
+        // ticked library matched 0 titles. Each library is widened to its folders; one with none keeps its id.
+        var moviesA = Guid.Parse("a0000000000000000000000000000001");
+        var moviesB = Guid.Parse("a0000000000000000000000000000002");
+        var showsA = Guid.Parse("b0000000000000000000000000000001");
+        var folders = new Dictionary<Guid, Guid[]> { [Movies] = [moviesA, moviesB], [Shows] = [showsA, moviesA] };
+        Guid[] FoldersOf(Guid id) => folders.TryGetValue(id, out var f) ? f : [];
+
+        Assert.Equal([Movies, moviesA, moviesB, Shows, showsA], LibraryScope.WithFolders([Movies, Shows], FoldersOf));
+        Assert.Equal([Shows, showsA, moviesA], LibraryScope.WithFolders([Shows], FoldersOf));
+        var lone = Guid.Parse("c0000000000000000000000000000001");
+        Assert.Equal([lone], LibraryScope.WithFolders([lone], FoldersOf));
+    }
+
+    [Fact]
     public void AddressFamiliesAreInterleaved()
     {
         var v6a = IPAddress.Parse("2001:db8::1");

@@ -198,7 +198,7 @@ public sealed class AnalysisService : IDisposable
         var scope = VideoScope(cfg);
         if (!scope.All)
         {
-            query.TopParentIds = scope.Ids;
+            query.TopParentIds = scope.TopParentIds(_library);
         }
 
         return _library.GetItemList(query).Where(i => IsVideoWithPath(i) && Stamp(i).Exists).ToList();

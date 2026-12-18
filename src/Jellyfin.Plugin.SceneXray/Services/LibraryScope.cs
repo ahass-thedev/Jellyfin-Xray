@@ -1,3 +1,4 @@
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.Logging;
 
@@ -41,6 +42,39 @@ public sealed record LibraryScope(Guid[] Ids, string[] Stale)
         }
 
         return scope;
+    }
+
+    /// <summary>
+    /// The ids to filter an item query's <c>TopParentIds</c> on. Jellyfin files an item under the
+    /// physical folder it lives in (its top parent), not under the library, so a library's own id
+    /// matches nothing there: each library is widened to its folders, as Jellyfin's own queries do.
+    /// Found and fixed by DobeMG (GitHub ahass-thedev/Jellyfin-Xray#2).
+    /// </summary>
+    public Guid[] TopParentIds(ILibraryManager library) =>
+        WithFolders(Ids, id => library.GetItemById(id) is CollectionFolder folder ? folder.PhysicalFolderIds : []);
+
+    /// <summary>The libraries' own ids followed by their folders' ids, without repeats.</summary>
+    public static Guid[] WithFolders(IEnumerable<Guid> libraryIds, Func<Guid, IEnumerable<Guid>> foldersOf)
+    {
+        var ids = new List<Guid>();
+        var seen = new HashSet<Guid>();
+        foreach (var id in libraryIds)
+        {
+            if (seen.Add(id))
+            {
+                ids.Add(id);
+            }
+
+            foreach (var folder in foldersOf(id) ?? [])
+            {
+                if (folder != Guid.Empty && seen.Add(folder))
+                {
+                    ids.Add(folder);
+                }
+            }
+        }
+
+        return ids.ToArray();
     }
 
     public static LibraryScope Resolve(IEnumerable<string>? configured, IEnumerable<Guid> existing)

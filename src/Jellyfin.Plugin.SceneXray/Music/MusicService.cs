@@ -78,7 +78,7 @@ public sealed partial class MusicService
         var scope = Services.LibraryScope.For(_library, cfg.MusicLibraryIds, nameof(PluginConfiguration.MusicLibraryIds), _log);
         if (!scope.All)
         {
-            query.TopParentIds = scope.Ids;
+            query.TopParentIds = scope.TopParentIds(_library);
         }
 
         var songs = _library.GetItemList(query).OfType<Audio>().Where(a => File.Exists(a.Path)).ToList();
