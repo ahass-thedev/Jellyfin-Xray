@@ -25,7 +25,11 @@ public sealed class ModelStore
 
     /// <summary>Speaker-recognition model (WeSpeaker ResNet34-LM, VoxCeleb; sherpa-onnx export).</summary>
     public const string SpeakerModel = "wespeaker_en_voxceleb_resnet34_LM.onnx";
-    private const string SpeakerUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/" + SpeakerModel;
+
+    // The sherpa-onnx author's Hugging Face copy, at a fixed commit so the file cannot change. The
+    // GitHub release's file was replaced on 2026-12-07 (sherpa-onnx PR 4417 adds a metadata key asking
+    // for the mean normalisation we already do), which broke every new download.
+    internal const string SpeakerUrl = "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f/" + SpeakerModel;
     private const string SpeakerSha = "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012";
 
     public async Task<string> EnsureSpeakerModelAsync(CancellationToken ct)

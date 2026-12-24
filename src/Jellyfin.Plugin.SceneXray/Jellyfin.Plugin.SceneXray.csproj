@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Jellyfin.Plugin.SceneXray</RootNamespace>
-    <AssemblyVersion>1.6.5.1</AssemblyVersion>
+    <AssemblyVersion>1.6.5.3</AssemblyVersion>
     <FileVersion>1.6.0.0</FileVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

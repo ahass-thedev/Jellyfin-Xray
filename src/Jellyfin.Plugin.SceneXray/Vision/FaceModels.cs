@@ -57,6 +57,7 @@ public sealed class OnnxFaceEngine : IFaceEngine
     private static readonly int[] Strides = [8, 16, 32];
     private readonly InferenceSession _det;
     private readonly InferenceSession _rec;
+    private float[] _input = []; // the detector's input, under _lock
     private readonly string _detInput;
     private readonly string _recInput;
     private readonly object _lock = new();
@@ -97,12 +98,18 @@ public sealed class OnnxFaceEngine : IFaceEngine
         // widescreen frame costs ~half a square input instead of feeding the network padding.
         float fit = (float)DetSize / Math.Max(image.Width, image.Height);
         int dw = RoundUp((int)Math.Ceiling(image.Width * fit), 32), dh = RoundUp((int)Math.Ceiling(image.Height * fit), 32);
-        var input = new DenseTensor<float>([1, 3, dh, dw]);
-        float scale = image.LetterboxInto(dw, dh, input.Buffer.Span, 127.5f, 128f);
-
         List<FaceBox> found = [];
         lock (_lock)
         {
+            // The same memory for every frame: it is 3 MB, too much to leave to the garbage collector each time.
+            int size = 3 * dh * dw;
+            if (_input.Length < size)
+            {
+                _input = new float[size];
+            }
+
+            var input = new DenseTensor<float>(_input.AsMemory(0, size), [1, 3, dh, dw]);
+            float scale = image.LetterboxInto(dw, dh, input.Buffer.Span, 127.5f, 128f);
             using var results = _det.Run([NamedOnnxValue.CreateFromTensor(_detInput, input)]);
 
             // SCRFD emits, per stride, scores [N,1], boxes [N,4] and landmarks [N,10] (sometimes with a

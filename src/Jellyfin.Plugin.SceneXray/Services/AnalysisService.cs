@@ -244,7 +244,7 @@ public sealed class AnalysisService : IDisposable
 
             if (doFaces || timeline.VoiceSignature != VoiceSignature(item))
             {
-                await VoicesAsync(item, timeline, cfg, duration, held, new Progress<double>(p => progress?.Report(faceShare + (p * (95 - faceShare)))), ct).ConfigureAwait(false);
+                await VoicesAsync(item, timeline, cfg, duration, doFaces, held, new Progress<double>(p => progress?.Report(faceShare + (p * (95 - faceShare)))), ct).ConfigureAwait(false);
             }
 
             if (doFaces || timeline.SceneSignature != SceneSignature(item))
@@ -373,9 +373,11 @@ public sealed class AnalysisService : IDisposable
     /// <summary>
     /// Finds who speaks when, and names the voices automatically (subtitle tags, the voice
     /// gallery, names in the dialogue, faces on screen). This is how cartoon voice casts and
-    /// costumed or off-screen characters appear.
+    /// costumed or off-screen characters appear. When the speaker model cannot be loaded and
+    /// <paramref name="newFaces"/> were just found, those are kept without voices, and the missing
+    /// signature leaves the title outdated so the next run adds only the voices.
     /// </summary>
-    private async Task VoicesAsync(Video item, XrayTimeline timeline, PluginConfiguration cfg, double duration, List<IDisposable> held, IProgress<double> progress, CancellationToken ct)
+    private async Task VoicesAsync(Video item, XrayTimeline timeline, PluginConfiguration cfg, double duration, bool newFaces, List<IDisposable> held, IProgress<double> progress, CancellationToken ct)
     {
         timeline.VoiceSignature = VoiceSignature(item);
         timeline.VoicePeople = [];
@@ -411,7 +413,19 @@ public sealed class AnalysisService : IDisposable
             return;
         }
 
-        var speaker = await SpeakerAsync(cfg, held, ct).ConfigureAwait(false);
+        SpeakerModel speaker;
+        try
+        {
+            speaker = await SpeakerAsync(cfg, held, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (newFaces && !ct.IsCancellationRequested)
+        {
+            _log.LogWarning(ex, "X-Ray: {Name}: speaker model not available; saved without voices, which the next analysis adds", item.Name);
+            timeline.VoiceSignature = null;
+            timeline.Voice = new VoiceStats { Lines = cues.Count, Note = "speaker model unavailable" };
+            return;
+        }
+
         var analysis = await VoiceAnalyzer.AnalyzeAsync(
             speaker,
             item.Path,

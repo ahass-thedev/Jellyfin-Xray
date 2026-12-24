@@ -82,7 +82,11 @@ public static class FrameSource
         return (Math.Max(2, w), Math.Max(2, h));
     }
 
-    /// <summary>Yields (index, timeSeconds, frame). Tries VAAPI first when asked, then software.</summary>
+    /// <summary>
+    /// Yields (index, timeSeconds, frame). Tries VAAPI first when asked, then software. Every frame uses the
+    /// same pixels again: take what is needed from one before asking for the next. A new buffer per frame
+    /// left megabytes of garbage a hundred times a second, which .NET let pile up to gigabytes.
+    /// </summary>
     public static async IAsyncEnumerable<(int Index, double Time, RgbImage Frame)> ReadAsync(
         DecodeOptions o,
         string path,
@@ -177,9 +181,9 @@ public static class FrameSource
         using var reg = ct.Register(() => TryKill(proc));
         var stream = proc.StandardOutput.BaseStream;
         int size = w * h * 3, index = 0;
+        var buf = new byte[size];
         while (true)
         {
-            var buf = new byte[size];
             int read = 0;
             while (read < size)
             {

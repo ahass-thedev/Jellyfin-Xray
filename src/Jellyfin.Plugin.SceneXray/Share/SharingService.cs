@@ -481,6 +481,12 @@ public sealed class SharingService
             return SubmitOutcome.Done;
         }
 
+        // Saved without voices because the speaker model was unavailable: offered again once they are in.
+        if (t.VoiceSignature is null)
+        {
+            return SubmitOutcome.Done;
+        }
+
         try
         {
             var client = Client(State.Membership);
