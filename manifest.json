@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/ahass-thedev/Jellyfin-Xray/main/images/logo.png",
     "versions": [
       {
+        "version": "1.6.6.1",
+        "changelog": "X-Ray 1.6.6.1: X-Ray appears during playback, analysis no longer sits at 77%\n\nSee merge request achmadoo/Jellyfin-Xray!39",
+        "targetAbi": "12.3.0.0",
+        "sourceUrl": "https://github.com/ahass-thedev/Jellyfin-Xray/releases/download/v1.6.6.1/xray_1.6.6.1.zip",
+        "checksum": "34f3f4addc912d68fbce456de942aeac",
+        "timestamp": "2026-12-30T06:15:41Z"
+      },
+      {
         "version": "1.6.6.0",
         "changelog": "X-Ray 1.6.6: new titles wait for their cast; retry, scan again, stop and skip\n\nSee merge request achmadoo/Jellyfin-Xray!37",
         "targetAbi": "12.3.0.0",
