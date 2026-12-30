@@ -211,7 +211,7 @@ public class SceneXrayController : ControllerBase
         var t = _service.Store.Get(itemId);
         if (t is null)
         {
-            return NotFound(_queue.Status(itemId));
+            return NotFound(PlayerStatus.Of(_queue.Status(itemId), Plugin.Instance!.Configuration));
         }
 
         return Ok(Project(t, IsAdmin));

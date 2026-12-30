@@ -19,8 +19,9 @@ public sealed class FingerprintCache
     private static string Dir => Path.Combine(Plugin.Instance!.DataDirectory, "share", "fp");
 
     /// <param name="track">Index among the audio streams (<c>0:a:N</c>).</param>
+    /// <param name="position">Told how many seconds of audio are done.</param>
     /// <param name="filter">An <c>-af</c> chain (the PAL retry); such fingerprints are never cached.</param>
-    public async Task<uint[]> GetAsync(BaseItem item, int track, string? filter, CancellationToken ct)
+    public async Task<uint[]> GetAsync(BaseItem item, int track, string? filter, CancellationToken ct, IProgress<double>? position = null)
     {
         var info = new FileInfo(item.Path);
         string file = Path.Combine(Dir, string.Create(CultureInfo.InvariantCulture, $"{item.Id:N}-{track}-{info.Length}-{info.LastWriteTimeUtc.Ticks}.bin"));
@@ -29,7 +30,7 @@ public sealed class FingerprintCache
             return Chromaprint.FromBytes(await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false));
         }
 
-        var fp = await Chromaprint.FingerprintAsync(_encoder.EncoderPath, Chromaprint.Args(item.Path, track, null, null, filter), ct).ConfigureAwait(false);
+        var fp = await Chromaprint.FingerprintAsync(_encoder.EncoderPath, Chromaprint.Args(item.Path, track, null, null, filter), ct, position).ConfigureAwait(false);
         if (filter is null && Plugin.Instance!.Configuration.SharingEnabled)
         {
             Directory.CreateDirectory(Dir);

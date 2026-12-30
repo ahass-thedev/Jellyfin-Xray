@@ -1,5 +1,5 @@
 #:property PublishAot=false
-// Release step, run by CI on every merge to main.
+// Release step, run by CI on every merge to main, after scripts/sync-github.sh has sent the source.
 //  1. If the csproj version has no GitHub release yet, publish dist/xray_<version>.zip as one.
 //  2. Repair the GitHub side: remove the old project's GitHub Actions workflow (it rebuilt the
 //     retired sidecar plugin on every tag and overwrote manifest.json) and its stray assets.
@@ -7,7 +7,8 @@
 //     (the plugin repository URL people add to Jellyfin) from the releases themselves, with
 //     checksums of the actual zips, so the manifest can't drift from what exists.
 //
-//   dotnet run scripts/Publish.cs               (CI: needs GITHUB_TOKEN; zip built by build.sh)
+//   dotnet run scripts/Publish.cs               (CI: needs GITHUB_TOKEN; zip built by build.sh;
+//                                                GITHUB_SOURCE_COMMIT from sync-github.sh, to tag)
 //   DRY_RUN=1 dotnet run scripts/Publish.cs     (prints what it would do, writes nothing)
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -84,13 +85,19 @@ else
         throw new InvalidOperationException($"{zip} is missing: run build.sh first.");
     }
 
+    string source = Environment.GetEnvironmentVariable("GITHUB_SOURCE_COMMIT") ?? string.Empty;
+    if (source.Length == 0 && !dryRun)
+    {
+        throw new InvalidOperationException("GITHUB_SOURCE_COMMIT is not set: run scripts/sync-github.sh first, so the tag points at this version's source.");
+    }
+
     Say($"Publishing v{version} ({new FileInfo(zip).Length / 1048576} MB).");
     if (!dryRun)
     {
         release ??= await Send(HttpMethod.Post, $"{api}/releases", Json(new
         {
             tag_name = $"v{version}",
-            target_commitish = "main",
+            target_commitish = source,
             name = $"X-Ray {version}",
             body = changelog + "\n\nInstall: in Jellyfin (12.3 or newer) go to Dashboard > Plugins > Repositories, add "
                 + manifestUrl + ", then install X-Ray from the catalogue and restart Jellyfin. "

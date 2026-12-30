@@ -1,8 +1,10 @@
 # One pipeline per change:
 #  - merge request: test + package (the zip is downloadable from the job);
-#  - merge to main: release. If the csproj AssemblyVersion has no GitHub release yet, it is built
-#    and published; either way the GitHub side (manifest.json, the plugin repository URL people add
-#    to Jellyfin) is checked and repaired. Needs the masked, protected GITHUB_TOKEN variable.
+#  - merge to main: every test again, on what is really released, and only if all pass: release.
+#    Its commits go to GitHub main with their messages (scripts/sync-github.sh). If the csproj
+#    AssemblyVersion has no GitHub release yet, it is built and published; either way the GitHub
+#    side (manifest.json, the plugin repository URL people add to Jellyfin) is checked and
+#    repaired. Needs the masked, protected GITHUB_TOKEN variable.
 # Branch pushes without an MR, and tags, start no pipeline.
 workflow:
   rules:
@@ -18,7 +20,9 @@ default:
 
 # Secrets in the tree fail the merge request and the release. The GitHub copy of this repo is
 # public, so nothing that looks like a password, key or token may be committed: services that
-# need one get it from Infisical or a masked CI variable at run time.
+# need one get it from Infisical or a masked CI variable at run time. The commits themselves go
+# there too, so each one since 68dc36c (the last hand-made copy) is scanned, with its message: a
+# secret added and removed again within one merge request would still be published.
 secret-scan:
   stage: test
   image:
@@ -27,19 +31,36 @@ secret-scan:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  variables: {GIT_DEPTH: "0"}
   script:
     - gitleaks dir --config .gitleaks.toml --redact --verbose --exit-code 1 .
+    - gitleaks git --config .gitleaks.toml --redact --verbose --exit-code 1 --log-opts="68dc36c..HEAD" .
+    - git log --format=%B 68dc36c..HEAD > /tmp/messages
+    - gitleaks stdin --config .gitleaks.toml --redact --verbose --exit-code 1 < /tmp/messages
 
 test:
   stage: test
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
+    - bash tests/sync-github.test.sh
+    - . tests/tools.sh # ffmpeg and Chrome, for the live tests
     - bash tests/coverage.sh tests/Jellyfin.Plugin.SceneXray.Tests # also measures coverage: on the pipeline, and the covered lines in the merge request
   coverage: '/^Coverage: \d+\.\d+%/'
   artifacts:
     reports:
       coverage_report: {coverage_format: cobertura, path: coverage.xml}
+
+# The player overlay (Web/overlay.js), without packages.
+overlay-test:
+  stage: test
+  image: node:24-alpine
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - node --test tests/overlay.test.mjs
 
 # The sharing service (server/, docs/shared-data-design.md) against a real PostgreSQL 17 +
 # pgvector, only reachable from this job and gone with it, so it trusts connections: no password
@@ -50,6 +71,7 @@ server-test:
   needs: [test]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   services:
     - name: pgvector/pgvector:pg17
       alias: postgres
@@ -67,7 +89,7 @@ server-test:
 # registry (nothing deploys it: that is the proxmox repo's Flux manifests, phase 4).
 server-image:
   stage: package
-  needs: [{job: package, optional: true}]
+  needs: [test, overlay-test, server-test, {job: package, optional: true}]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes: [server/**/*, src/Jellyfin.Plugin.SceneXray.Sharing/**/*, .gitlab-ci.yml]
@@ -98,12 +120,16 @@ package:
     paths: ["dist/xray_*.zip"]
     expire_in: 30 days
 
+# In the last stage and without needs, so any failed test stops it.
 release:
   stage: release
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   resource_group: github-release
+  variables: {GIT_DEPTH: "0"} # sync-github.sh replays the commits
   script:
     - apt-get update -qq && apt-get install -y -qq zip >/dev/null
     - ./build.sh
+    - GITHUB_SOURCE_COMMIT=$(scripts/sync-github.sh)
+    - export GITHUB_SOURCE_COMMIT
     - dotnet run scripts/Publish.cs

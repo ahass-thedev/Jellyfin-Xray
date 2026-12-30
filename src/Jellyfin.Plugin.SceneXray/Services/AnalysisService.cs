@@ -317,18 +317,24 @@ public sealed class AnalysisService : IDisposable
             cfg.SceneGapSeconds,
             cfg.MinScreenTimeSeconds);
 
+        // Music gets the last fifth, or all of it when there are no faces to look for: on a GPU it can be the
+        // longer part, and progress that stands still looks stuck.
+        double faceShare = skipFaces ? 0 : cfg.MusicEnabled ? 80 : 100;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
         // Cartoons have no faces to find; their cast comes from voices.
         var faces = skipFaces
             ? new FaceAnalysisResult()
-            : await new FaceAnalyzer(engine).AnalyzeAsync(item.Path, cast, options, duration, new Progress<double>(p => progress.Report(p * 90)), ct).ConfigureAwait(false);
+            : await new FaceAnalyzer(engine).AnalyzeAsync(item.Path, cast, options, duration, new Progress<double>(p => progress.Report(p * faceShare)), ct).ConfigureAwait(false);
 
+        double faceSeconds = watch.Elapsed.TotalSeconds;
         List<MusicCue> music = [];
         bool musicDone = false;
         if (cfg.MusicEnabled)
         {
             try
             {
-                music = await _music.IdentifyAsync(item, cfg, duration, ct).ConfigureAwait(false);
+                music = await _music.IdentifyAsync(item, cfg, duration, new Progress<double>(p => progress.Report(faceShare + (p * (100 - faceShare)))), ct).ConfigureAwait(false);
                 musicDone = true;
             }
             catch (InvalidOperationException ex)
@@ -347,6 +353,7 @@ public sealed class AnalysisService : IDisposable
 
         gallery.Save();
         progress.Report(100);
+        _log.LogInformation("X-Ray: {Name}: faces took {Faces:F0} s, music {Music:F0} s", item.Name, faceSeconds, watch.Elapsed.TotalSeconds - faceSeconds);
         var timeline = new XrayTimeline
         {
             ItemId = item.Id,

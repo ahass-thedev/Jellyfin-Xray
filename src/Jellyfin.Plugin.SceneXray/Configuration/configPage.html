@@ -25,7 +25,11 @@
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label><input is="emby-checkbox" type="checkbox" id="AnalyzeOnPlayback" /><span>Analyse a title as soon as someone starts watching it</span></label>
-                        <div class="fieldDescription checkboxFieldDescription">An episode takes a few minutes, a film around 10&ndash;20. X-Ray appears in the player once it is done.</div>
+                        <div class="fieldDescription checkboxFieldDescription">An episode takes a few minutes, a film around 10&ndash;20.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label><input is="emby-checkbox" type="checkbox" id="LivePlayerUpdates" /><span>Show new X-Ray data while the title is playing</span></label>
+                        <div class="fieldDescription checkboxFieldDescription">A player whose title has no X-Ray yet asks the server for it: every 10 seconds while the title is queued or being analysed, less and less often otherwise, and never again once it has it. Off: it asks once, and new data shows the next time the title is played.</div>
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label><input is="emby-checkbox" type="checkbox" id="AnalyzeNewMedia" /><span>Analyse new titles as soon as they are added</span></label>
@@ -167,7 +171,7 @@
             var fields = ['ModelPack', 'InferenceDevice', 'VoiceDevice', 'InferenceThreads', 'MaxConcurrentAnalyses', 'VaapiDevice', 'TmdbApiKey', 'SampleFps', 'DecodeWidth', 'MinFaceHeight',
                 'ClusterThreshold', 'IdentifyThreshold', 'WeakIdentifyThreshold', 'IdentifyMargin', 'SceneGapSeconds', 'MinScreenTimeSeconds',
                 'AuddApiToken', 'AuddSampleIntervalSeconds', 'AuddMaxRequestsPerItem'];
-            var checks = ['VoicesEnabled', 'SkipAnimation', 'AnalyzeOnPlayback', 'AnalyzeNewMedia', 'HardwareDecode', 'LearnFromMatches', 'MusicEnabled', 'SharingUseOtherCuts'];
+            var checks = ['VoicesEnabled', 'SkipAnimation', 'AnalyzeOnPlayback', 'LivePlayerUpdates', 'AnalyzeNewMedia', 'HardwareDecode', 'LearnFromMatches', 'MusicEnabled', 'SharingUseOtherCuts'];
             var page = document.querySelector('#SceneXrayConfigPage');
 
             function libraryBoxes(folders, selected, types, name) {

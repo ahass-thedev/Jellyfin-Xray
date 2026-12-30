@@ -24,6 +24,12 @@ public enum QueuePriority
 /// <summary>State of one title, for the API.</summary>
 public sealed record QueueStatus(string State, double Progress, int Position, string? Error);
 
+/// <summary>What a player gets for a title without a timeline. <paramref name="Live"/>: it may ask again during this playback.</summary>
+public sealed record PlayerStatus(string State, double Progress, int Position, string? Error, bool Live)
+{
+    public static PlayerStatus Of(QueueStatus s, PluginConfiguration cfg) => new(s.State, s.Progress, s.Position, s.Error, cfg.LivePlayerUpdates);
+}
+
 /// <summary>
 /// Priority queue with up to <see cref="PluginConfiguration.MaxConcurrentAnalyses"/> workers: a
 /// title someone starts watching jumps ahead of new media, and new media ahead of the nightly

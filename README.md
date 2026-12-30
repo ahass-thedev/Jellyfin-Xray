@@ -25,9 +25,12 @@ with counts, a search box and an *Analyse now* button (*Retry* on one that faile
 shows which titles were sent to the sharing service (or are waiting to be) and which were pulled
 from it.
 
-**Releasing:** bump `AssemblyVersion` in the csproj within the MR. When it merges to `main`, CI
-publishes that version as a GitHub release and updates the manifest. Merges that don't bump the
-version publish nothing new. The commit description becomes the changelog.
+**Releasing:** bump `AssemblyVersion` in the csproj within the MR. When it merges to `main`, CI runs
+every test again, among them the settings page and player in a real browser and the music search
+with Jellyfin's own ffmpeg. Only if all pass does it publish that version as a GitHub release and
+update the manifest. Merges that don't bump the version publish nothing new. The commit description
+becomes the changelog. Every merge also sends its commits to GitHub `main` with their messages
+(`scripts/sync-github.sh`), so write them for the public; a release's tag points at its source.
 
 ## How it works
 
@@ -216,6 +219,11 @@ on the homelab, in the proxmox repo's `docs/runbooks/xray-share.md`.
 
 ## Settings worth knowing
 
+- **Show new X-Ray data while the title is playing** (on by default). A player whose title has no
+  X-Ray yet asks for it every 10 seconds while the title is queued or being analysed, and less and
+  less often (30 seconds up to 5 minutes) when nothing is happening to it. It stops once it has the
+  data and while its tab is hidden. One such request costs the server about 0.3 ms of CPU, so 100
+  waiting players use about 0.3% of one core. Off: a player asks once per playback.
 - **Models.**
   - Balanced (default): SCRFD-500M + ArcFace R50, the best accuracy for the CPU spent.
   - Accurate: SCRFD-10G, for small faces in wide shots.

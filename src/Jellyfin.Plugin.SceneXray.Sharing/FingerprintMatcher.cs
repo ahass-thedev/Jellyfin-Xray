@@ -24,6 +24,7 @@ public sealed class FingerprintMatcher
     private const int Window = 40; // ~5 s
     /// <summary>Bit-error rate at or below which two windows are the same audio; unrelated audio sits at ~0.5.</summary>
     public const double MaxBitErrorRate = 0.35;
+    private const int MinVotes = 4; // exact hits an alignment needs before it is verified
     private const int KeyBits = 17; // which half (1 bit) + the half's 16 bits
 
     private readonly IReadOnlyList<uint[]> _tracks;
@@ -73,12 +74,12 @@ public sealed class FingerprintMatcher
     public List<FingerprintMatch> Match(uint[] query, double minSeconds)
     {
         // 1. Vote on (track, offset).
-        var votes = Vote(query);
+        var votes = Vote(query, MinVotes);
 
         // 2. Verify the strongest alignments.
         int minItems = (int)(minSeconds / ItemSeconds);
         var found = new List<FingerprintMatch>();
-        foreach (var (key, _) in votes.Where(v => v.Value >= 4).OrderByDescending(v => v.Value).Take(64))
+        foreach (var (key, _) in votes.OrderByDescending(v => v.Value).Take(64))
         {
             int track = (int)(key >> 32), offset = (int)(uint)key;
             found.AddRange(Verify(query, track, offset, minItems));
@@ -106,13 +107,10 @@ public sealed class FingerprintMatcher
     public List<TrackLocation>[] Locate(uint[] query, int perTrack = 3, double maxBitErrorRate = MaxBitErrorRate, int minVotes = 2)
     {
         var byTrack = new List<(int Offset, int Votes)>[_tracks.Count];
-        foreach (var (key, n) in Vote(query))
+        foreach (var (key, n) in Vote(query, minVotes))
         {
-            if (n >= minVotes)
-            {
-                int track = (int)(key >> 32), offset = (int)(uint)key;
-                (byTrack[track] ??= []).Add((offset, n));
-            }
+            int track = (int)(key >> 32), offset = (int)(uint)key;
+            (byTrack[track] ??= []).Add((offset, n));
         }
 
         var result = new List<TrackLocation>[_tracks.Count];
@@ -155,33 +153,68 @@ public sealed class FingerprintMatcher
         return result;
     }
 
-    // Keys far more common than average (silence, hum) carry no information.
-    private Dictionary<long, int> Vote(uint[] query)
+    /// <summary>
+    /// Votes per (track, offset), only those with at least <paramref name="minVotes"/>. Against a large music
+    /// library nearly every alignment is a chance hit with one vote, tens of millions of them. So a first pass
+    /// counts into a small table of shared slots, and only alignments whose slot reached the minimum are
+    /// counted exactly: a shared slot can count too much, never too little, so none is lost.
+    /// </summary>
+    private Dictionary<long, int> Vote(uint[] query, int minVotes)
     {
+        // Keys far more common than average (silence, hum) carry no information.
         double avg = (double)_postings.Length / (1 << KeyBits);
         int stopWord = (int)Math.Max(64, avg * 20);
 
-        var votes = new Dictionary<long, int>();
-        for (int i = 0; i < query.Length; i++)
+        long hits = 0;
+        foreach (uint q in query)
         {
-            foreach (int key in new[] { Lo(query[i]), Hi(query[i]) })
-            {
-                int lo = _bucketStart[key], hi = _bucketStart[key + 1];
-                if (hi - lo == 0 || hi - lo > stopWord)
-                {
-                    continue;
-                }
+            hits += Hits(Lo(q)) + Hits(Hi(q));
+        }
 
-                for (int j = lo; j < hi; j++)
+        // About one slot per hit, 64 KB to 64 MB.
+        int bits = Math.Clamp(BitOperations.Log2((ulong)hits + 1) + 1, 16, 26);
+        var slots = new byte[1 << bits];
+        var votes = new Dictionary<long, int>();
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 0; i < query.Length; i++)
+            {
+                Count(Lo(query[i]), i, pass);
+                Count(Hi(query[i]), i, pass);
+            }
+        }
+
+        foreach (long k in votes.Where(v => v.Value < minVotes).Select(v => v.Key).ToList())
+        {
+            votes.Remove(k);
+        }
+
+        return votes;
+
+        int Hits(int key)
+        {
+            int n = _bucketStart[key + 1] - _bucketStart[key];
+            return n > stopWord ? 0 : n;
+        }
+
+        void Count(int key, int i, int pass)
+        {
+            int n = Hits(key), from = _bucketStart[key];
+            for (int j = from; j < from + n; j++)
+            {
+                int track = (int)(_postings[j] >> 32), pos = (int)(uint)_postings[j];
+                long k = ((long)track << 32) | (uint)(pos - i);
+                ref byte slot = ref slots[(int)(((ulong)k * 0x9E3779B97F4A7C15UL) >> (64 - bits))];
+                if (pass == 0)
                 {
-                    int track = (int)(_postings[j] >> 32), pos = (int)(uint)_postings[j];
-                    long k = ((long)track << 32) | (uint)(pos - i);
+                    slot += slot < byte.MaxValue ? (byte)1 : (byte)0;
+                }
+                else if (slot >= minVotes)
+                {
                     votes[k] = votes.GetValueOrDefault(k) + 1;
                 }
             }
         }
-
-        return votes;
     }
 
     private IEnumerable<FingerprintMatch> Verify(uint[] query, int track, int offset, int minItems)

@@ -39,6 +39,12 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets a value indicating whether starting playback of an unanalysed item queues it first.</summary>
     public bool AnalyzeOnPlayback { get; set; } = true;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether an open player keeps asking for a title's data until it is there.
+    /// Off: it asks once per playback. The player hears it with every answer, so a change reaches open ones too.
+    /// </summary>
+    public bool LivePlayerUpdates { get; set; } = true;
+
     /// <summary>Gets or sets a value indicating whether titles are queued as soon as they are added to the library.</summary>
     public bool AnalyzeNewMedia { get; set; } = true;
 

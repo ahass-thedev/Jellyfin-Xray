@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<!-- An admin's settings page and a viewer's player side by side, for LiveTests.TheLiveUpdatesSettingDoesWhatItSays. -->
+<html><body>
+<iframe id="settings" src="/test/settings" style="width:600px;height:300px"></iframe>
+<iframe id="player" src="/test/player" style="width:600px;height:400px"></iframe>
+<script>
+var saved = 0, results = [];
+var frame = function (id) { return document.getElementById(id); };
+var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+var id = function (n) { return String(n).repeat(32); };
+var post = function (url) { return fetch(url, { method: 'POST' }); };
+var asked = function () { return fetch('/test/asked').then(function (r) { return r.json(); }); };
+var play = function (what, n) { return frame('player').contentWindow.fetch('/Sessions/Playing' + what, { method: 'POST', body: JSON.stringify({ ItemId: id(n), PositionTicks: 0 }) }); };
+var shown = function () { return frame('player').contentDocument.querySelector('.sxr-peek').innerText.replace(/\s+/g, ' ').trim(); };
+var box = function () { return frame('settings').contentDocument.querySelector('#LivePlayerUpdates'); };
+function check(name, ok, got) { results.push((ok ? 'ok: ' : 'FAILED: ') + name + ' [' + got + ']'); }
+/** Waits until test() holds, at most ms. */
+async function until(test, ms) { for (var end = Date.now() + ms; Date.now() < end; await wait(50)) if (await test()) return true; return !!(await test()); }
+
+async function open() {
+  box().checked = !box().checked; // so that what is read below really came from the server
+  var before = box().checked;
+  frame('settings').contentDocument.querySelector('#SceneXrayConfigPage').dispatchEvent(new Event('pageshow'));
+  await until(function () { return box().checked !== before; }, 700);
+  await wait(200);
+}
+async function save(on) {
+  await open();
+  if (box().checked !== on) box().click();
+  var n = saved;
+  frame('settings').contentDocument.querySelector('#SceneXrayConfigForm').requestSubmit();
+  await until(function () { return saved > n; }, 5000);
+  var xml = await (await fetch('/test/config.xml')).text();
+  await open();
+  check('saved ' + (on ? 'on' : 'off'), saved > n && xml.includes('<LivePlayerUpdates>' + on + '</LivePlayerUpdates>') && box().checked === on, 'saves ' + (saved - n) + ', box ' + box().checked);
+}
+
+onload = async function () {
+  try {
+    var before, after;
+    await open();
+    check('on by default', box().checked, box().checked);
+
+    play('', 1); await wait(100); await post('/test/queue/' + id(1));
+    check('on: the player shows that it is queued', await until(function () { return /queued/i.test(shown()); }, 5000), shown());
+    await post('/test/done/' + id(1) + '/Alice');
+    check('on: new data appears during playback', await until(function () { return /Alice/.test(shown()); }, 5000), shown());
+    before = await asked(); await wait(2500);
+    check('on: it stops asking once it has the data', await asked() === before, await asked() - before);
+    await play('/Stopped', 1);
+    check('the last title is gone at once', !/Alice/.test(shown()), shown());
+
+    play('', 2); await wait(100); await post('/test/queue/' + id(2));
+    before = await asked();
+    check('on: it keeps asking while there is none', await until(async function () { return await asked() >= before + 3; }, 8000), await asked() - before);
+    await save(false);
+    await wait(1500); before = await asked(); await wait(2500);
+    check('switched off while playing: that player stops asking', await asked() === before, await asked() - before);
+    await play('/Stopped', 2);
+
+    before = await asked(); play('', 3); await wait(200); await post('/test/done/' + id(3) + '/Carol'); await wait(3500); after = await asked();
+    check('off: one request per playback', after - before === 1, after - before);
+    check('off: new data does not appear during playback', !/Carol/.test(shown()), shown());
+    await play('/Stopped', 3); play('', 3);
+    check('off: it shows the next time', await until(function () { return /Carol/.test(shown()); }, 3000), shown());
+    await save(true);
+  } catch (e) { results.push('FAILED: ' + (e.stack || e)); }
+  await fetch('/test/results', { method: 'POST', body: results.join('\n') });
+};
+</script>
+</body></html>

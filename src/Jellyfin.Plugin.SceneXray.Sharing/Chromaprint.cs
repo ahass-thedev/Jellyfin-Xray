@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Jellyfin.Plugin.SceneXray.Sharing;
 
@@ -51,9 +52,15 @@ public static class Chromaprint
         string.Create(CultureInfo.InvariantCulture, $"aresample=48000,asetrate={Math.Round(48000 * speed):0},aresample=48000");
 
     /// <summary>Runs ffmpeg and returns the raw fingerprint.</summary>
-    public static async Task<uint[]> FingerprintAsync(string ffmpeg, IEnumerable<string> args, CancellationToken ct = default)
+    /// <param name="position">Told how many seconds of audio are done, about twice a second. (The fingerprint itself only comes at the end.)</param>
+    public static async Task<uint[]> FingerprintAsync(string ffmpeg, IEnumerable<string> args, CancellationToken ct = default, IProgress<double>? position = null)
     {
         var psi = new ProcessStartInfo(ffmpeg) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        if (position is not null)
+        {
+            args = ["-progress", "pipe:2", .. args];
+        }
+
         foreach (var a in args)
         {
             psi.ArgumentList.Add(a);
@@ -65,7 +72,7 @@ public static class Chromaprint
             try { proc.Kill(true); } catch (InvalidOperationException) { }
         });
         using var ms = new MemoryStream();
-        var errTask = proc.StandardError.ReadToEndAsync(ct);
+        var errTask = ReadErrorsAsync(proc.StandardError, position, ct);
         await proc.StandardOutput.BaseStream.CopyToAsync(ms, ct).ConfigureAwait(false);
         await proc.WaitForExitAsync(ct).ConfigureAwait(false);
         string err = await errTask.ConfigureAwait(false);
@@ -75,6 +82,32 @@ public static class Chromaprint
         }
 
         return FromBytes(ms.ToArray());
+    }
+
+    /// <summary>ffmpeg's error lines, without the key=value lines of <c>-progress</c>, whose position goes to <paramref name="position"/>.</summary>
+    public static async Task<string> ReadErrorsAsync(TextReader stderr, IProgress<double>? position, CancellationToken ct)
+    {
+        if (position is null)
+        {
+            return await stderr.ReadToEndAsync(ct).ConfigureAwait(false);
+        }
+
+        var errors = new StringBuilder();
+        while (await stderr.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            int eq = line.IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0 || line.AsSpan(0, eq).ContainsAnyExceptInRange('0', 'z'))
+            {
+                errors.AppendLine(line);
+            }
+            else if (line.StartsWith("out_time_us=", StringComparison.Ordinal)
+                && long.TryParse(line.AsSpan(eq + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out long us) && us >= 0)
+            {
+                position.Report(us / 1e6);
+            }
+        }
+
+        return errors.ToString();
     }
 
     public static uint[] FromBytes(ReadOnlySpan<byte> bytes) => MemoryMarshal.Cast<byte, uint>(bytes).ToArray();

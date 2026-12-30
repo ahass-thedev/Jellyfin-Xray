@@ -181,14 +181,18 @@ public sealed partial class MusicService
 
     // ---------------------------------------------------------------- per title
 
-    public async Task<List<MusicCue>> IdentifyAsync(Video item, PluginConfiguration cfg, double duration, CancellationToken ct)
+    /// <param name="progress">0 to 1: reading the audio is most of the library search, and AudD, when set up, the second half.</param>
+    public async Task<List<MusicCue>> IdentifyAsync(Video item, PluginConfiguration cfg, double duration, IProgress<double>? progress, CancellationToken ct)
     {
+        bool audd = !string.IsNullOrWhiteSpace(cfg.AuddApiToken);
+        double library = audd ? 0.5 : 1;
         var cues = new List<MusicCue>();
         var (matcher, tracks) = Matcher();
         if (matcher is not null)
         {
             // The same fingerprint gives the sharing anchors; the cache keeps it while sharing is on.
-            var points = await _fingerprints.GetAsync(item, 0, null, ct).ConfigureAwait(false);
+            var points = await _fingerprints.GetAsync(
+                item, 0, null, ct, new Progress<double>(s => progress?.Report(library * 0.9 * Math.Min(1, s / Math.Max(1, duration))))).ConfigureAwait(false);
             foreach (var m in matcher.Match(points, cfg.MinMusicSeconds))
             {
                 var t = tracks[m.Track];
@@ -206,16 +210,16 @@ public sealed partial class MusicService
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(cfg.AuddApiToken))
+        if (audd)
         {
             var hints = await SubtitleMusicHintsAsync(item, ct).ConfigureAwait(false);
-            cues.AddRange(await AuddAsync(item.Path, cfg, duration, hints, cues, ct).ConfigureAwait(false));
+            cues.AddRange(await AuddAsync(item.Path, cfg, duration, hints, cues, new Progress<double>(p => progress?.Report(library + (p * (1 - library)))), ct).ConfigureAwait(false));
         }
 
         return cues.OrderBy(c => c.Start).ToList();
     }
 
-    private async Task<List<MusicCue>> AuddAsync(string path, PluginConfiguration cfg, double duration, List<(double Start, double End)> hints, List<MusicCue> known, CancellationToken ct)
+    private async Task<List<MusicCue>> AuddAsync(string path, PluginConfiguration cfg, double duration, List<(double Start, double End)> hints, List<MusicCue> known, IProgress<double> progress, CancellationToken ct)
     {
         const double Clip = 12;
         double step = Math.Max(20, cfg.AuddSampleIntervalSeconds);
@@ -232,9 +236,11 @@ public sealed partial class MusicService
         var cues = new List<MusicCue>();
         using var client = _http.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(60);
+        int asked = 0;
         foreach (double t in samples)
         {
             ct.ThrowIfCancellationRequested();
+            progress.Report((double)asked++ / samples.Count);
             byte[] wav = await ClipAsync(path, t, Clip, ct).ConfigureAwait(false);
             using var form = new MultipartFormDataContent
             {

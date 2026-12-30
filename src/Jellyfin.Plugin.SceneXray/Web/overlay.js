@@ -276,24 +276,38 @@
     state.offset = 0;
     state.sceneKey = '';
     state.detail = null;
+    peek.textContent = ''; // or the next title's first data shows it with the last title's people in it
     render();
   }
 
-  function load(id) {
+  // How long until the next look for a title without data (ms). The first look goes out before the server
+  // has even heard of the playback, so "none" is not final: it is queued a moment later. While nothing
+  // happens to the title the looks get rarer, up to RETRY_MAX. The server can turn them off (status.live).
+  var RETRY_FIRST = 3000, RETRY_ACTIVE = 10000, RETRY_IDLE = 30000, RETRY_MAX = 300000;
+
+  /** idle: how many looks in a row found nothing going on; undefined for the first look. */
+  function load(id, idle) {
+    function retry(active) {
+      var next = idle === undefined || active ? 0 : idle + 1;
+      var ms = idle === undefined ? RETRY_FIRST : active ? RETRY_ACTIVE : Math.min(RETRY_MAX, RETRY_IDLE * Math.pow(2, idle));
+      clearTimeout(state.statusTimer);
+      state.statusTimer = setTimeout(function look() {
+        if (document.hidden) state.statusTimer = setTimeout(look, RETRY_FIRST); // nobody is looking: ask once they are back
+        else load(id, next);
+      }, ms);
+    }
     api('SceneXray/Items/' + id + '/Timeline', { allow404: true }).then(function (r) {
       if (id !== state.itemId) return;
       if (r && r.notFound) {
         state.status = r.body;
-        if (r.body && (r.body.state === 'queued' || r.body.state === 'running')) {
-          state.statusTimer = setTimeout(function () { load(id); }, 10000);
-        }
+        if (!r.body || r.body.live !== false) retry(!!r.body && (r.body.state === 'queued' || r.body.state === 'running'));
       } else {
         state.timeline = r;
         state.status = null;
       }
       state.sceneKey = '';
-      render();
-    }).catch(function () { /* plugin unreachable: stay invisible */ });
+      tick(true);
+    }).catch(function () { if (id === state.itemId && !state.timeline) retry(false); /* unreachable for now */ });
 
     if (state.isAdmin === null && (userId() || token())) {
       api(userId() ? 'Users/' + userId() : 'Users/Me').then(function (u) {
@@ -652,7 +666,8 @@
     }
   }, POLL_MS);
 
-  function tick() {
+  /** fresh: new data came in, so an open panel is redrawn whatever it shows. */
+  function tick(fresh) {
     if (video()) state.lastSeen = Date.now();
     if (!state.itemId) { render(); return; }
     var now = inScene(position());
@@ -661,7 +676,7 @@
     if (key !== state.sceneKey) {
       state.sceneKey = key;
       renderPeek(now);
-      if (state.panelOpen && state.tab === 'scene' && !state.detail) {
+      if (state.panelOpen && (fresh || (state.tab === 'scene' && !state.detail))) {
         // Keep keyboard focus at the same position across the re-render.
         var buttons = panel.querySelectorAll('button');
         var idx = Array.prototype.indexOf.call(buttons, document.activeElement);
