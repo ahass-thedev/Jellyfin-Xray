@@ -21,7 +21,7 @@ on** and **Run voice recognition on** to GPU for a large speed-up (see Settings)
 
 **Which titles have X-Ray:** Dashboard → *X-Ray titles* (also linked from the settings page) lists
 every movie and episode X-Ray covers: ready, to be refreshed, not done yet, in progress or failed,
-with counts, a search box and an *Analyse now* button. Once the server shares X-Ray data it also
+with counts, a search box and an *Analyse now* button (*Retry* on one that failed, *Stop* or *Skip* on one that runs or waits). Once the server shares X-Ray data it also
 shows which titles were sent to the sharing service (or are waiting to be) and which were pulled
 from it.
 
@@ -99,7 +99,7 @@ Tested on a *Rick and Morty* episode with no speaker tags:
 **When.** The *Analyse library* task (Dashboard → Scheduled Tasks → X-Ray) runs nightly, newest
 titles first, with a 5-hour limit. Its progress counts the title being analysed, so the bar moves
 during each title, not only between them. New movies and episodes are queued as soon as they are
-added (once their metadata is in, at most 15 minutes later), ahead of the nightly backlog. A title
+added (once their cast is known, at most 15 minutes later), ahead of the nightly backlog. A title
 someone starts watching jumps ahead of both.
 
 ## Player
@@ -129,7 +129,8 @@ All routes need a normal Jellyfin token (`Authorization: MediaBrowser Token="…
 | GET | `/SceneXray/Items/{itemId}/Timeline` | `people[]` (personId, name, role, screenTimeSeconds, confidence, `intervals` as `[[start,end],…]` in seconds, imageUrl), `music[]` (start, end, title, artist, album, source, itemId), stats. 404 with the queue status when not analysed yet. |
 | GET | `/SceneXray/Items/{itemId}/At?seconds=123.4` | Just who is on screen and what is playing at that moment. |
 | GET | `/SceneXray/Items/{itemId}/Status` | `state`: ready, queued, running, failed or none, plus progress and queue position. |
-| POST | `/SceneXray/Items/{itemId}/Analyze` | Admin. Queue (or re-queue) a title. |
+| POST | `/SceneXray/Items/{itemId}/Analyze` | Admin. Queue (or re-queue) a title, also one that failed. |
+| POST | `/SceneXray/Items/{itemId}/Stop` | Admin. Stop the analysis of a title, or take it out of the queue. The nightly task takes it up again. |
 | POST | `/SceneXray/Items/{itemId}/Unknown/{n}/Assign?personId=` | Admin. Name an unknown face. |
 | DELETE | `/SceneXray/Items/{itemId}/People/{personId}` | Admin. Remove a wrong name (it stays removed on re-analysis). |
 | GET | `/SceneXray/Summary` | Admin. Counts for the settings page. |

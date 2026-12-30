@@ -69,6 +69,9 @@ public sealed class AnalysisQueue : BackgroundService
             .ThenByDescending(started)
             .FirstOrDefault();
 
+    /// <summary>Whether a cancelled run goes back in the queue: paused for a viewer, yes; stopped by an admin, only when asked for again since.</summary>
+    public static bool Requeues(bool preempted, bool stopped, bool askedAgain) => stopped ? askedAgain : preempted;
+
     /// <summary>Queues a title (or raises its priority). The task completes when it is analysed (true) or fails/drops (false).</summary>
     public Task<bool> Enqueue(Guid itemId, QueuePriority priority)
     {
@@ -80,8 +83,9 @@ public sealed class AnalysisQueue : BackgroundService
                 _waiters[itemId] = tcs;
             }
 
-            if (_running.ContainsKey(itemId))
+            if (_running.TryGetValue(itemId, out var current))
             {
+                current.AskedAgain |= current.Stopped; // stopped a moment ago, and wanted after all
                 return tcs.Task;
             }
 
@@ -102,6 +106,32 @@ public sealed class AnalysisQueue : BackgroundService
             }
 
             return tcs.Task;
+        }
+    }
+
+    /// <summary>
+    /// Stops one title an admin does not want analysed now: it leaves the queue, or its run ends. Nothing it
+    /// had before is lost. It is still due, so the nightly task takes it up again. False when it was neither.
+    /// </summary>
+    public bool Stop(Guid itemId)
+    {
+        lock (_lock)
+        {
+            if (_running.TryGetValue(itemId, out var run))
+            {
+                run.Stopped = true;
+                run.AskedAgain = false;
+                run.Cts.Cancel();
+                return true;
+            }
+
+            if (!_queued.Remove(itemId))
+            {
+                return false;
+            }
+
+            Complete(itemId, false);
+            return true;
         }
     }
 
@@ -245,10 +275,12 @@ public sealed class AnalysisQueue : BackgroundService
         {
             lock (_lock)
             {
-                requeue = run.Preempted;
+                requeue = Requeues(run.Preempted, run.Stopped, run.AskedAgain);
             }
 
-            _log.LogInformation(requeue ? "X-Ray: paused {Id} for a title being watched" : "X-Ray: analysis of {Id} cancelled", id);
+            _log.LogInformation(
+                run.Stopped ? "X-Ray: analysis of {Id} stopped by an admin" : requeue ? "X-Ray: paused {Id} for a title being watched" : "X-Ray: analysis of {Id} cancelled",
+                id);
         }
         catch (OperationCanceledException)
         {
@@ -304,5 +336,11 @@ public sealed class AnalysisQueue : BackgroundService
         public double Progress { get; set; }
 
         public bool Preempted { get; set; }
+
+        /// <summary>An admin stopped it.</summary>
+        public bool Stopped { get; set; }
+
+        /// <summary>It was queued again after that, before the run had ended.</summary>
+        public bool AskedAgain { get; set; }
     }
 }

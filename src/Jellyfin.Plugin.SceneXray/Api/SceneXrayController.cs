@@ -20,7 +20,7 @@ namespace Jellyfin.Plugin.SceneXray.Api;
 ///   GET  /SceneXray/Items/{id}/Timeline        everything for a title (people with scene intervals, music)
 ///   GET  /SceneXray/Items/{id}/At?seconds=123  just what is on screen at one moment
 ///   GET  /SceneXray/Items/{id}/Status          ready | queued | running | failed | none
-/// Admin only: GET /SceneXray/Titles (which titles have X-Ray, and which were sent to or pulled from sharing), POST .../Analyze, POST .../Unknown/{n}/Assign?personId=, DELETE .../People/{personId}.
+/// Admin only: GET /SceneXray/Titles (which titles have X-Ray, and which were sent to or pulled from sharing), POST .../Analyze (also to retry a failed one), POST .../Stop (one that runs or is queued), POST .../Unknown/{n}/Assign?personId=, DELETE .../People/{personId}.
 /// </summary>
 [ApiController]
 [Route("SceneXray")]
@@ -243,14 +243,28 @@ public class SceneXrayController : ControllerBase
 
     [HttpPost("Items/{itemId}/Analyze")]
     [Authorize(Policy = Admin)]
-    public ActionResult<QueueStatus> Analyze([FromRoute] Guid itemId)
+    public ActionResult<QueueStatus> Analyze([FromRoute] Guid itemId, [FromQuery] bool again = false)
     {
         if (!AnalysisService.IsEligible(_library.GetItemById(itemId)))
         {
             return BadRequest("Only movies and episodes with a media file can be analysed.");
         }
 
+        if (again && _queue.Active(itemId) is null)
+        {
+            _service.StartOver(itemId);
+        }
+
         _ = _queue.Enqueue(itemId, QueuePriority.Manual);
+        return _queue.Status(itemId);
+    }
+
+    /// <summary>Stops the analysis of one title, or takes it out of the queue. What it had before stays.</summary>
+    [HttpPost("Items/{itemId}/Stop")]
+    [Authorize(Policy = Admin)]
+    public ActionResult<QueueStatus> Stop([FromRoute] Guid itemId)
+    {
+        _queue.Stop(itemId); // one that ended meanwhile: its status says so
         return _queue.Status(itemId);
     }
 

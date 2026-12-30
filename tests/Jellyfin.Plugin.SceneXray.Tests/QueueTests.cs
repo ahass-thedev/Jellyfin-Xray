@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.SceneXray.Configuration;
 using Jellyfin.Plugin.SceneXray.Services;
 using Jellyfin.Plugin.SceneXray.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Jellyfin.Plugin.SceneXray.Tests;
@@ -67,6 +68,32 @@ public class QueueTests
     public void ViewersAndAdminsAreNeverPaused()
     {
         Assert.Null(Victim(2, new R(QueuePriority.Playback, 1), new R(QueuePriority.Manual, 2)));
+    }
+
+    [Theory]
+    [InlineData(true, false, false, true)] // paused for a viewer: it goes on afterwards
+    [InlineData(false, true, false, false)] // stopped by an admin
+    [InlineData(true, true, false, false)] // stopped while it was being paused: the admin wins
+    [InlineData(false, true, true, true)] // Retry pressed before the stopped run had ended
+    [InlineData(false, false, false, false)] // the nightly task was cancelled
+    public void AStoppedTitleStaysStopped(bool preempted, bool stopped, bool askedAgain, bool expected)
+    {
+        Assert.Equal(expected, AnalysisQueue.Requeues(preempted, stopped, askedAgain));
+    }
+
+    [Fact]
+    public async Task StopTakesATitleOutOfTheQueue()
+    {
+        using var queue = new AnalysisQueue(null!, null!, NullLogger<AnalysisQueue>.Instance);
+        var id = Guid.NewGuid();
+        Assert.False(queue.Stop(id));
+        var waits = queue.Enqueue(id, QueuePriority.Library);
+        Assert.Equal("queued", queue.Active(id)?.State);
+        Assert.True(queue.Stop(id));
+        Assert.False(await waits); // the nightly task goes on with the next one
+        Assert.Null(queue.Active(id));
+        _ = queue.Enqueue(id, QueuePriority.Manual); // and it can be asked for again
+        Assert.Equal("queued", queue.Active(id)?.State);
     }
 
     [Fact]

@@ -9,7 +9,7 @@ namespace Jellyfin.Plugin.SceneXray.Services;
 /// Queues titles as they are added to the library, so new media has X-Ray before anyone watches
 /// it instead of waiting its turn in the nightly backlog. A new title first waits for its
 /// metadata, because the credited cast is what names the faces: it is queued on its first
-/// metadata refresh, or after <see cref="SettleTime"/> if none comes.
+/// metadata refresh that brings a cast, or after <see cref="SettleTime"/> if none comes.
 /// </summary>
 public sealed class NewMediaWatcher : IHostedService, IDisposable
 {
@@ -60,6 +60,7 @@ public sealed class NewMediaWatcher : IHostedService, IDisposable
     private void OnItemUpdated(object? sender, ItemChangeEventArgs e)
     {
         if ((e.UpdateReason & (ItemUpdateType.MetadataDownload | ItemUpdateType.MetadataImport)) != 0
+            && _service.HasCast(e.Item)
             && _waiting.TryRemove(e.Item.Id, out _))
         {
             Queue(e.Item.Id);
@@ -71,7 +72,8 @@ public sealed class NewMediaWatcher : IHostedService, IDisposable
         var cutoff = DateTime.UtcNow - SettleTime;
         foreach (var (id, added) in _waiting)
         {
-            if (added < cutoff && _waiting.TryRemove(id, out _))
+            // Jellyfin saves a title before its cast, so the refresh itself can come too early.
+            if ((added < cutoff || (_library.GetItemById(id) is { } item && _service.HasCast(item))) && _waiting.TryRemove(id, out _))
             {
                 Queue(id);
             }

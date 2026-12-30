@@ -89,14 +89,26 @@
                 return labels[t.State];
             }
 
-            function analyse(id, button) {
+            // what: 'Analyze' queues the title, 'Stop' ends its analysis or takes it out of the queue.
+            function act(id, what, button, problem) {
                 button.disabled = true;
-                ApiClient.fetch({ url: ApiClient.getUrl('SceneXray/Items/' + id + '/Analyze'), type: 'POST', dataType: 'json' }).then(function () {
-                    load(true);
+                ApiClient.fetch({ url: ApiClient.getUrl('SceneXray/Items/' + id + '/' + what), type: 'POST', dataType: 'json' }).then(function () {
+                    load(true, true);
                 }, function () {
                     button.disabled = false;
-                    Dashboard.alert('That title could not be queued.');
+                    Dashboard.alert(problem);
                 });
+            }
+
+            function addButton(td, text, style, hint, click) {
+                var b = document.createElement('button');
+                b.setAttribute('is', 'emby-button');
+                b.type = 'button';
+                b.className = 'raised ' + style;
+                b.textContent = text;
+                b.title = hint;
+                b.addEventListener('click', function () { click(b); });
+                td.appendChild(b);
             }
 
             function addRows(items) {
@@ -120,14 +132,18 @@
                         cell(tr, shareLabels[t.Sharing] + (t.SharedAt ? ' ' + new Date(t.SharedAt).toLocaleDateString() : ''), 'sxrMuted');
                     }
                     var action = cell(tr, '');
-                    if (t.State !== 'running' && t.State !== 'queued' && t.State !== 'done') {
-                        var b = document.createElement('button');
-                        b.setAttribute('is', 'emby-button');
-                        b.type = 'button';
-                        b.className = 'raised button-submit';
-                        b.textContent = 'Analyse now';
-                        b.addEventListener('click', function () { analyse(t.Id, b); });
-                        action.appendChild(b);
+                    if (t.State === 'running' || t.State === 'queued') {
+                        addButton(action, t.State === 'running' ? 'Stop' : 'Skip', 'button-alt', 'Not now: the nightly task takes it up again', function (b) {
+                            act(t.Id, 'Stop', b, 'That title could not be stopped.');
+                        });
+                    } else if (t.State === 'done') {
+                        addButton(action, 'Scan again', 'button-alt', 'From the start, such as when nobody was recognised', function (b) {
+                            act(t.Id, 'Analyze?again=true', b, 'That title could not be queued.');
+                        });
+                    } else {
+                        addButton(action, t.State === 'failed' ? 'Retry' : 'Analyse now', 'button-submit', 'Before all titles that wait', function (b) {
+                            act(t.Id, 'Analyze', b, 'That title could not be queued.');
+                        });
                     }
                     body.appendChild(tr);
                 });

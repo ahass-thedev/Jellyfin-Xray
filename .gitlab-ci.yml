@@ -35,7 +35,11 @@ test:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - dotnet test tests/Jellyfin.Plugin.SceneXray.Tests --nologo
+    - bash tests/coverage.sh tests/Jellyfin.Plugin.SceneXray.Tests # also measures coverage: on the pipeline, and the covered lines in the merge request
+  coverage: '/^Coverage: \d+\.\d+%/'
+  artifacts:
+    reports:
+      coverage_report: {coverage_format: cobertura, path: coverage.xml}
 
 # The sharing service (server/, docs/shared-data-design.md) against a real PostgreSQL 17 +
 # pgvector, only reachable from this job and gone with it, so it trusts connections: no password
@@ -53,7 +57,11 @@ server-test:
   variables:
     XRAY_SHARE_TEST_DB: "Host=postgres;Username=xray;Database=xray"
   script:
-    - dotnet test server/Xray.Share.Server.Tests --nologo
+    - bash tests/coverage.sh server/Xray.Share.Server.Tests # also measures coverage: on the pipeline, and the covered lines in the merge request
+  coverage: '/^Coverage: \d+\.\d+%/'
+  artifacts:
+    reports:
+      coverage_report: {coverage_format: cobertura, path: coverage.xml}
 
 # The service's image. Merge requests only build it; main also pushes it to this project's
 # registry (nothing deploys it: that is the proxmox repo's Flux manifests, phase 4).

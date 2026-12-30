@@ -510,6 +510,22 @@ public sealed class AnalysisService : IDisposable
 
     private static string SceneSignature(FileStamp file) => string.Join(':', file.Length, file.Ticks, "scene1");
 
+    /// <summary>Whether anybody is credited yet. Without a cast every face stays unknown.</summary>
+    public bool HasCast(BaseItem item) => Credits(item).Count > 0;
+
+    /// <summary>Makes the next analysis of a finished title start over, such as one done before its cast was known.
+    /// What it has is shown until then.</summary>
+    public void StartOver(Guid itemId)
+    {
+        if (Store.Get(itemId) is not { } t)
+        {
+            return;
+        }
+
+        (t.Signature, t.VoiceSignature, t.SceneSignature) = (string.Empty, string.Empty, string.Empty);
+        Store.Save(t);
+    }
+
     /// <summary>Credited actors (an episode's guests plus the series regulars), one entry per person.</summary>
     private List<(Guid PersonId, string Name, string? Role)> Credits(BaseItem item)
     {
